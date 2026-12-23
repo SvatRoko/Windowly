@@ -1,0 +1,215 @@
+using System.Runtime.InteropServices;
+using Windowly.Core;
+using static Windowly.Agent.Native;
+
+namespace Windowly.Agent;
+
+/// <summary>
+/// The always-on part: one hidden window, one tray icon, one thread. It sleeps until Windows
+/// sends a message or the settings folder changes, so it uses no CPU while idle.
+/// </summary>
+internal static unsafe class Agent
+{
+    public const string WindowClass = "Windowly.Agent";
+    public const uint OpenStudioMessage = WM_APP + 2;
+
+    private const uint TrayMessage = WM_APP + 1;
+    private const nuint ReloadTimer = 1, TrayRetryTimer = 2;
+    private const nint AppIconResource = 32512;
+    private const nuint CmdStudio = 1, CmdStartup = 2, CmdFolder = 3, CmdQuit = 4;
+
+    private static readonly SettingsStore Store = new(AppPaths.SettingsFile);
+    private static readonly Autostart Startup = new();
+    private static Settings _settings = new();
+    private static DateTime _settingsStamp;
+    private static nint _window, _icon;
+    private static uint _taskbarCreated;
+
+    public static int Run()
+    {
+        Directory.CreateDirectory(AppPaths.DataDir);
+        if (Store.TryLoad(out _settings) && !File.Exists(AppPaths.SettingsFile)) Store.Save(_settings);
+        _settingsStamp = File.GetLastWriteTimeUtc(AppPaths.SettingsFile);
+        ApplySettings();
+
+        UseDarkMenus();
+        CreateHiddenWindow();
+        AddTrayIcon();
+
+        var folder = FindFirstChangeNotification(AppPaths.DataDir, false,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        if (folder == InvalidHandle) Log.Write("Can't watch the settings folder; changes apply after a restart.");
+
+        var code = MessageLoop(folder);
+        if (folder != InvalidHandle) FindCloseChangeNotification(folder);
+        return code;
+    }
+
+    private static int MessageLoop(nint folder)
+    {
+        while (true)
+        {
+            var count = folder == InvalidHandle ? 0u : 1u;
+            var woke = MsgWaitForMultipleObjectsEx(count, &folder, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (count == 1 && woke == 0)
+            {
+                FindNextChangeNotification(folder);
+                SetTimer(_window, ReloadTimer, 150, 0); // editors save in several steps; wait for the last one
+            }
+            while (PeekMessage(out var msg, 0, 0, 0, PM_REMOVE))
+            {
+                if (msg.message == WM_QUIT) return (int)msg.wParam;
+                TranslateMessage(msg);
+                DispatchMessage(msg);
+            }
+        }
+    }
+
+    private static void ReloadSettings()
+    {
+        var stamp = File.GetLastWriteTimeUtc(AppPaths.SettingsFile);
+        if (stamp == _settingsStamp) return;
+        _settingsStamp = stamp;
+        if (!Store.TryLoad(out var loaded)) return; // keep the last good settings
+        _settings = loaded;
+        ApplySettings();
+    }
+
+    private static void ApplySettings()
+    {
+        if (AppPaths.IsIsolated) return;
+        try { Startup.Apply(_settings.StartAtSignIn, Environment.ProcessPath!); }
+        catch (Exception e) { Log.Write($"Could not change sign-in startup: {e.Message}"); }
+    }
+
+    private static void CreateHiddenWindow()
+    {
+        _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+        var instance = GetModuleHandle(0);
+        fixed (char* name = WindowClass)
+        {
+            var wc = new WNDCLASSEXW
+            {
+                cbSize = (uint)sizeof(WNDCLASSEXW),
+                lpfnWndProc = &WindowProc,
+                hInstance = instance,
+                lpszClassName = name,
+            };
+            if (RegisterClassEx(wc) == 0) throw new InvalidOperationException("RegisterClassEx failed");
+        }
+        // A normal, never-shown window: message-only windows don't hear when Explorer restarts.
+        _window = CreateWindowEx(0, WindowClass, "Windowly", 0, 0, 0, 0, 0, 0, 0, instance, 0);
+        if (_window == 0) throw new InvalidOperationException("CreateWindowEx failed");
+    }
+
+    private static NOTIFYICONDATAW TrayData() => new()
+    {
+        cbSize = (uint)sizeof(NOTIFYICONDATAW),
+        hWnd = _window,
+        uID = 1,
+    };
+
+    private static void AddTrayIcon()
+    {
+        if (_icon == 0)
+        {
+            var size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+            LoadIconWithScaleDown(GetModuleHandle(0), AppIconResource, size, size, out _icon);
+        }
+
+        var data = TrayData();
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = TrayMessage;
+        data.hIcon = _icon;
+        "Windowly".AsSpan().CopyTo(new Span<char>(data.szTip, 128));
+
+        if (!ShellNotifyIcon(NIM_ADD, data))
+        {
+            SetTimer(_window, TrayRetryTimer, 2000, 0); // right after sign-in the taskbar may not be ready
+            return;
+        }
+        KillTimer(_window, TrayRetryTimer);
+        data.uVersion = NOTIFYICON_VERSION_4;
+        ShellNotifyIcon(NIM_SETVERSION, data);
+    }
+
+    [UnmanagedCallersOnly]
+    private static nint WindowProc(nint hwnd, uint msg, nuint wParam, nint lParam)
+    {
+        try
+        {
+            switch (msg)
+            {
+                case TrayMessage:
+                    switch ((uint)lParam & 0xFFFF)
+                    {
+                        case NIN_SELECT or NIN_KEYSELECT: OpenStudio(); break;
+                        case WM_CONTEXTMENU: ShowMenu((short)wParam, (short)(wParam >> 16)); break;
+                    }
+                    return 0;
+                case OpenStudioMessage:
+                    OpenStudio();
+                    return 0;
+                case WM_TIMER when wParam == ReloadTimer:
+                    KillTimer(hwnd, ReloadTimer);
+                    ReloadSettings();
+                    return 0;
+                case WM_TIMER when wParam == TrayRetryTimer:
+                    AddTrayIcon();
+                    return 0;
+                case WM_CLOSE:
+                    DestroyWindow(hwnd);
+                    return 0;
+                case WM_DESTROY:
+                    ShellNotifyIcon(NIM_DELETE, TrayData());
+                    if (_icon != 0) DestroyIcon(_icon);
+                    PostQuitMessage(0);
+                    return 0;
+            }
+            if (msg == _taskbarCreated && msg != 0) AddTrayIcon();
+        }
+        catch (Exception e)
+        {
+            Log.Write($"Message {msg:X}: {e}"); // an exception must not cross back into Windows
+        }
+        return DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    private static void ShowMenu(int x, int y)
+    {
+        var menu = CreatePopupMenu();
+        AppendMenu(menu, MF_STRING, CmdStudio, "Open Windowly Studio");
+        AppendMenu(menu, MF_STRING, CmdFolder, "Open settings folder");
+        AppendMenu(menu, MF_SEPARATOR, 0, null);
+        AppendMenu(menu, MF_STRING | (_settings.StartAtSignIn ? MF_CHECKED : 0), CmdStartup, "Start at sign-in");
+        AppendMenu(menu, MF_SEPARATOR, 0, null);
+        AppendMenu(menu, MF_STRING, CmdQuit, "Quit Windowly");
+        SetMenuDefaultItem(menu, (uint)CmdStudio, 0);
+
+        SetForegroundWindow(_window); // otherwise the menu won't close when you click elsewhere
+        var command = (nuint)TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_NONOTIFY | TPM_RETURNCMD, x, y, _window, 0);
+        DestroyMenu(menu);
+
+        switch (command)
+        {
+            case CmdStudio: OpenStudio(); break;
+            case CmdFolder: ShellExecute(0, "open", AppPaths.DataDir, null, null, SW_SHOWNORMAL); break;
+            case CmdStartup:
+                _settings = Store.Update(s => s with { StartAtSignIn = !s.StartAtSignIn });
+                _settingsStamp = File.GetLastWriteTimeUtc(AppPaths.SettingsFile);
+                ApplySettings();
+                break;
+            case CmdQuit: DestroyWindow(_window); break;
+        }
+    }
+
+    private static void OpenStudio()
+    {
+        var studio = Path.Combine(AppContext.BaseDirectory, "Studio", "Windowly.Studio.exe");
+        if (ShellExecute(0, "open", studio, null, null, SW_SHOWNORMAL) <= 32)
+        {
+            Log.Write($"Could not open {studio}");
+            MessageBox(0, $"Windowly Studio could not be opened from:\n{studio}", "Windowly", MB_ICONERROR);
+        }
+    }
+}

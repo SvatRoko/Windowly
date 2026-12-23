@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Windowly.Agent/Windowly.Agent.csproj" />
+    <Project Path="src/Windowly.Core/Windowly.Core.csproj" />
+    <Project Path="src/Windowly.Studio/Windowly.Studio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Windowly.Core.Tests/Windowly.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,23 @@
+# Windowly
+
+One light app for window sizes, widgets, icons and the taskbar on Windows 11.
+
+- **Agent** (`Windowly.exe`): always running, native, lives in the system tray.
+- **Studio** (`Studio\Windowly.Studio.exe`): settings, open only when you need it. Needs the .NET 10 Desktop Runtime.
+- **Core**: settings, theme and sign-in startup, shared by both.
+
+## Build and run
+
+    powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+    dist\Windowly.exe
+
+`Windowly.exe --quit` closes the agent. Tests: `dotnet test`. Building needs the .NET 10 SDK and Visual Studio's C++ tools.
+
+Settings are in `%AppData%\Windowly\settings.json`; edits apply as soon as you save.
+Set `WINDOWLY_DATA_DIR` to try things with a separate settings folder, without touching sign-in startup.
+
+## Measurements
+
+Agent idle, 15 seconds, Release build.
+
+- Stage 1, Foundation: 4.3 MB private memory, 16.3 MB working set, 0 to 16 ms CPU

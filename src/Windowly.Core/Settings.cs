@@ -1,0 +1,41 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Windowly.Core;
+
+// Setters, not init: the source-generated JSON reader ignores the defaults of init properties missing from the file.
+public sealed record Settings
+{
+    public bool StartAtSignIn { get; set; } = true;
+    public ThemeSettings Theme { get; set; } = new();
+
+    /// <summary>Replaces missing or out-of-range values, since the file can be edited by hand.</summary>
+    public Settings Normalized() => this with { Theme = (Theme ?? new()).Normalized() };
+}
+
+public sealed record ThemeSettings
+{
+    public const string DefaultAccent = "#0A84FF";
+    public const string DefaultFont = "Segoe UI Variable Text, Segoe UI";
+    public const int MaxCornerRadius = 24;
+
+    public string Accent { get; set; } = DefaultAccent;
+    public int CornerRadius { get; set; } = 14;
+    public string FontFamily { get; set; } = DefaultFont;
+
+    public ThemeSettings Normalized() => this with
+    {
+        Accent = Rgb.TryParse(Accent, out var c) ? c.ToString() : DefaultAccent,
+        CornerRadius = Math.Clamp(CornerRadius, 0, MaxCornerRadius),
+        FontFamily = string.IsNullOrWhiteSpace(FontFamily) ? DefaultFont : FontFamily.Trim(),
+    };
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true)]
+[JsonSerializable(typeof(Settings))]
+internal sealed partial class SettingsJson : JsonSerializerContext;
