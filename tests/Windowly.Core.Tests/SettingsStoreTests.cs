@@ -14,16 +14,17 @@ public sealed class SettingsStoreTests : IDisposable
     public void Missing_file_gives_defaults()
     {
         Assert.True(Store.TryLoad(out var s));
-        Assert.Equal(new Settings(), s);
+        Assert.Equal(new Settings().ToJson(), s.ToJson());
     }
 
     [Fact]
     public void Saved_settings_load_back()
     {
-        var saved = new Settings { StartAtSignIn = false, Theme = new() { Accent = "#30D158", CornerRadius = 8 } };
+        var saved = new Settings { StartAtSignIn = false, Theme = new() { Accent = "#30D158", CornerRadius = 8 },
+            Windows = new() { Rules = [new() { App = "chrome.exe", Preset = "Island", Locked = true }] } };
         Store.Save(saved);
         Assert.True(Store.TryLoad(out var loaded));
-        Assert.Equal(saved, loaded);
+        Assert.Equal(saved.ToJson(), loaded.ToJson());
     }
 
     [Fact]
@@ -37,6 +38,13 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(ThemeSettings.DefaultAccent, s.Theme.Accent);
         Assert.Equal(ThemeSettings.MaxCornerRadius, s.Theme.CornerRadius);
         Assert.Equal(ThemeSettings.DefaultFont, s.Theme.FontFamily);
+    }
+
+    [Fact]
+    public void Shortcuts_are_written_readably()
+    {
+        Store.Save(new Settings());
+        Assert.Contains("\"Ctrl+Alt+Shift+B\"", File.ReadAllText(FilePath));
     }
 
     [Fact]

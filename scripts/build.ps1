@@ -1,7 +1,8 @@
-# Builds the optimized app into dist\. Closes a running copy from dist first and starts it again after.
+# Builds the optimized app into dist\, or into -Out. Closes a copy running from there first and starts it again after.
+param([string]$Out)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$dist = Join-Path $root 'dist'
+$dist = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $root 'dist' }
 
 function Get-DistProcess {
     Get-Process Windowly, Windowly.Studio -ErrorAction SilentlyContinue |

@@ -6,8 +6,8 @@ public static class AppPaths
     /// <summary>Set this to use a separate data folder for testing. Sign-in startup is then left alone.</summary>
     public const string DataDirVariable = "WINDOWLY_DATA_DIR";
 
-    public const string AgentMutex = @"Local\Windowly.Agent";
-    public const string StudioMutex = @"Local\Windowly.Studio";
+    public static string AgentMutex => @"Local\Windowly.Agent" + (IsIsolated ? ".Test" : "");
+    public static string StudioMutex => @"Local\Windowly.Studio" + (IsIsolated ? ".Test" : "");
 
     public static bool IsIsolated => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DataDirVariable));
 

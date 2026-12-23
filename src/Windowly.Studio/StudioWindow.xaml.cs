@@ -27,6 +27,7 @@ public partial class StudioWindow : Window
         ThemeResources.Apply(Application.Current.Resources, Theme.From(_settings.Theme));
         InitializeComponent();
 
+        WindowRules.Attach(Change, ShowProblem);
         SettingsPath.Text = AppPaths.SettingsFile;
         RadiusSlider.Maximum = ThemeSettings.MaxCornerRadius;
         foreach (var (name, color) in Theme.Accents)
@@ -88,6 +89,8 @@ public partial class StudioWindow : Window
         RadiusSlider.Value = _settings.Theme.CornerRadius;
         RadiusValue.Text = $"{_settings.Theme.CornerRadius} px";
 
+        WindowRules.Render(_settings.Windows);
+
         var now = DateTime.Now;
         PreviewDay.Text = now.ToString("dddd");
         PreviewTime.Text = now.ToString("t");
@@ -112,13 +115,14 @@ public partial class StudioWindow : Window
     private void ShowProblem(string? text)
     {
         Problem.Text = text ?? "";
-        Problem.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        ProblemCard.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnNavigate(object sender, RoutedEventArgs e)
     {
         if (AppearancePage is null) return; // fires once while the window is still being built
         GeneralPage.Visibility = GeneralNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        WindowRules.Visibility = WindowsNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AppearancePage.Visibility = AppearanceNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 

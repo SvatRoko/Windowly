@@ -44,7 +44,7 @@ public sealed class SettingsStore(string path)
             File.Copy(path, BrokenCopyPath, overwrite: true);
 
         var temp = path + ".tmp";
-        File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(settings.Normalized(), SettingsJson.Default.Settings));
+        File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(settings.Normalized(), SettingsWriter.Json.Settings));
         File.Move(temp, path, overwrite: true);
     }
 

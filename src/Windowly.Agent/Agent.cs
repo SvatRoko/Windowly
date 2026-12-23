@@ -35,6 +35,7 @@ internal static unsafe class Agent
         UseDarkMenus();
         CreateHiddenWindow();
         AddTrayIcon();
+        WindowManager.Start(_window, _settings.Windows);
 
         var folder = FindFirstChangeNotification(AppPaths.DataDir, false,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
@@ -73,6 +74,7 @@ internal static unsafe class Agent
         if (!Store.TryLoad(out var loaded)) return; // keep the last good settings
         _settings = loaded;
         ApplySettings();
+        WindowManager.Apply(_settings.Windows);
     }
 
     private static void ApplySettings()
@@ -138,6 +140,7 @@ internal static unsafe class Agent
     {
         try
         {
+            if (WindowManager.Handle(msg, wParam, lParam)) return 0;
             switch (msg)
             {
                 case TrayMessage:
@@ -161,6 +164,7 @@ internal static unsafe class Agent
                     DestroyWindow(hwnd);
                     return 0;
                 case WM_DESTROY:
+                    WindowManager.Stop();
                     ShellNotifyIcon(NIM_DELETE, TrayData());
                     if (_icon != 0) DestroyIcon(_icon);
                     PostQuitMessage(0);
@@ -196,8 +200,7 @@ internal static unsafe class Agent
             case CmdFolder: ShellExecute(0, "open", AppPaths.DataDir, null, null, SW_SHOWNORMAL); break;
             case CmdStartup:
                 _settings = Store.Update(s => s with { StartAtSignIn = !s.StartAtSignIn });
-                _settingsStamp = File.GetLastWriteTimeUtc(AppPaths.SettingsFile);
-                ApplySettings();
+                ApplySettings(); // the folder watch then picks up anything else in the file
                 break;
             case CmdQuit: DestroyWindow(_window); break;
         }

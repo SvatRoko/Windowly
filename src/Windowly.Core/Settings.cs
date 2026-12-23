@@ -8,9 +8,16 @@ public sealed record Settings
 {
     public bool StartAtSignIn { get; set; } = true;
     public ThemeSettings Theme { get; set; } = new();
+    public WindowSettings Windows { get; set; } = new();
 
     /// <summary>Replaces missing or out-of-range values, since the file can be edited by hand.</summary>
-    public Settings Normalized() => this with { Theme = (Theme ?? new()).Normalized() };
+    public Settings Normalized() => this with
+    {
+        Theme = (Theme ?? new()).Normalized(),
+        Windows = (Windows ?? new()).Normalized(),
+    };
+
+    public string ToJson() => JsonSerializer.Serialize(this, SettingsWriter.Json.Settings);
 }
 
 public sealed record ThemeSettings
@@ -36,6 +43,16 @@ public sealed record ThemeSettings
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     ReadCommentHandling = JsonCommentHandling.Skip,
-    AllowTrailingCommas = true)]
+    AllowTrailingCommas = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Settings))]
 internal sealed partial class SettingsJson : JsonSerializerContext;
+
+internal static class SettingsWriter
+{
+    /// <summary>Writes characters such as + and é as themselves, since people read and edit this file.</summary>
+    public static readonly SettingsJson Json = new(new JsonSerializerOptions(SettingsJson.Default.Options)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+}

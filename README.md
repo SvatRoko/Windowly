@@ -13,6 +13,9 @@ One light app for window sizes, widgets, icons and the taskbar on Windows 11.
 
 `Windowly.exe --quit` closes the agent. Tests: `dotnet test`. Building needs the .NET 10 SDK and Visual Studio's C++ tools.
 
+Window rules: in Studio, open Windows, tick apps and choose a preset. `Ctrl+Alt+Shift+B` returns the
+current window to its rule. Rules match an app by its program file name, such as `firefox.exe`.
+
 Settings are in `%AppData%\Windowly\settings.json`; edits apply as soon as you save.
 Set `WINDOWLY_DATA_DIR` to try things with a separate settings folder, without touching sign-in startup.
 
@@ -21,3 +24,4 @@ Set `WINDOWLY_DATA_DIR` to try things with a separate settings folder, without t
 Agent idle, 15 seconds, Release build.
 
 - Stage 1, Foundation: 4.3 MB private memory, 16.3 MB working set, 0 to 16 ms CPU
+- Stage 2, Window rules: 4.1 MB private memory, 14.5 MB working set, 0 to 16 ms CPU
