@@ -26,6 +26,8 @@ Agent idle, 15 seconds, Release build.
 - Stage 1, Foundation: 4.3 MB private memory, 16.3 MB working set, 0 to 16 ms CPU
 - Stage 2, Window rules: 4.1 MB private memory, 14.5 MB working set, 0 to 16 ms CPU
 - Stage 3, four clock widgets: 15 to 18 MB private memory, 33 to 36 MB working set, 0 ms CPU
+- Stage 3, three music widgets and a large photo: 27 to 31 MB private memory, 55 to 59 MB working set, 0 to 16 ms CPU
+  while playing, no growth over 45 songs
 
 Moving clock hands are drawn by Windows' compositor (dwm.exe), not by the agent. Three visible analog
 clocks added about 11% of one CPU core and 2.5% GPU there. Clocks fully behind other windows pause and

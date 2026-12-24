@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Microsoft.Win32;
 using Windowly.Core;
 
 namespace Windowly.Studio;
@@ -15,7 +16,9 @@ public partial class WidgetsPage : UserControl
     private Action<Func<Settings, Settings>> _change = _ => { };
     private Action<string?> _problem = _ => { };
     private WidgetSettings _settings = new();
-    private WidgetPalette? _shownPalette;
+    private static readonly (string Name, int Minutes)[] Intervals = [("Every 15 minutes", 15), ("Every hour", 60), ("Every day", 24 * 60)];
+
+    private (WidgetLook, string)? _shownLook;
     private bool _loading;
 
     public WidgetsPage()
@@ -67,10 +70,30 @@ public partial class WidgetsPage : UserControl
         CustomRow.Visibility = settings.Look == WidgetLook.Custom ? Visibility.Visible : Visibility.Collapsed;
         CustomHex.Text = settings.CustomColor;
 
-        var palette = WidgetPalette.For(settings.Look, settings.CustomColor);
-        if (palette != _shownPalette) Gallery.Children.Clear(); // otherwise keep it, and with it the keyboard focus
-        _shownPalette = palette;
-        if (Gallery.Children.Count == 0) foreach (var kind in Enum.GetValues<WidgetKind>())
+        var look = (settings.Look, settings.CustomColor);
+        if (look != _shownLook) ShowGallery(settings); // otherwise keep it, and with it the keyboard focus
+        _shownLook = look;
+
+        Placed.Children.Clear();
+        foreach (var item in settings.Items) Placed.Children.Add(Row(item));
+        PlacedHint.Text = settings.Items.Count == 0 ? "No widgets yet. Pick one above."
+            : "Drag a widget on the desktop to move it. Right-click it to change its type or remove it.";
+        _loading = false;
+    }
+
+    private void ShowGallery(WidgetSettings settings)
+    {
+        Gallery.Children.Clear();
+        foreach (var family in Enum.GetValues<WidgetFamily>())
+        {
+            Gallery.Children.Add(new TextBlock { Text = family.ToString(), Style = (Style)FindResource("RowDetail"), FontSize = 13, Margin = new(0, 0, 0, 8) });
+            var tiles = new WrapPanel { Margin = new(0, 0, 0, 6) };
+            Gallery.Children.Add(tiles);
+            var palette = WidgetPalette.For(settings.Look, settings.CustomColor, family);
+            foreach (var kind in WidgetItem.KindsOf(family)) tiles.Children.Add(Tile(kind, palette));
+        }
+
+        Button Tile(WidgetKind kind, WidgetPalette palette)
         {
             var name = WidgetItem.NameOf(kind);
             var content = new StackPanel();
@@ -79,25 +102,85 @@ public partial class WidgetsPage : UserControl
             var add = new Button { Style = (Style)FindResource("GalleryItem"), Content = content, ToolTip = "Add to the desktop" };
             AutomationProperties.SetName(add, "Add " + name.ToLowerInvariant());
             add.Click += (_, _) => Add(kind);
-            Gallery.Children.Add(add);
+            return add;
         }
+    }
 
-        Placed.Children.Clear();
-        foreach (var item in settings.Items)
+    private UIElement Row(WidgetItem item)
+    {
+        var name = WidgetItem.NameOf(item.Kind);
+        var row = new DockPanel { Margin = new(0, 6, 0, 6), Tag = item.Id };
+        row.Children.Add(RowButton("Remove", "Remove " + name.ToLowerInvariant(), () => Change(w => w.Remove(item.Id))));
+        if (item.Family == WidgetFamily.Photos)
         {
-            var name = WidgetItem.NameOf(item.Kind);
-            var row = new DockPanel { Margin = new(0, 6, 0, 6) };
-            var remove = new Button { Content = "Remove", Style = (Style)FindResource("PlainButton") };
-            AutomationProperties.SetName(remove, "Remove " + name.ToLowerInvariant());
-            remove.Click += (_, _) => Change(w => w.Remove(item.Id));
-            DockPanel.SetDock(remove, Dock.Right);
-            row.Children.Add(remove);
-            row.Children.Add(new TextBlock { Text = name, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
-            Placed.Children.Add(row);
+            row.Children.Add(RowButton("Folder…", "Choose a folder for the " + name.ToLowerInvariant(), () => ChooseFolder(item)));
+            row.Children.Add(RowButton("Photo…", "Choose a picture for the " + name.ToLowerInvariant(), () => ChoosePhoto(item)));
         }
-        PlacedHint.Text = settings.Items.Count == 0 ? "No widgets yet. Pick one above."
-            : "Drag a widget on the desktop to move it. Right-click it to change its type or remove it.";
-        _loading = false;
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = name, FontSize = 14 });
+        if (item.Family == WidgetFamily.Photos)
+        {
+            var isFolder = item.Source.Length > 0 && !PhotoRotation.IsPhoto(item.Source);
+            var detail = new TextBlock
+            {
+                Style = (Style)FindResource("RowDetail"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = item.Source.Length == 0 ? "Pick one photo, or a folder to go through" : System.IO.Path.GetFileName(item.Source.TrimEnd('\\')) is { Length: > 0 } last ? last : item.Source,
+                ToolTip = item.Source.Length == 0 ? null : item.Source,
+            };
+            text.Children.Add(detail);
+            if (isFolder)
+            {
+                var pace = new Button
+                {
+                    Style = (Style)FindResource("PlainButton"), Margin = new(0, 8, 0, 2), HorizontalAlignment = HorizontalAlignment.Left,
+                    Content = "Changes " + (Intervals.FirstOrDefault(i => i.Minutes == item.Minutes).Name ?? $"every {item.Minutes} minutes").ToLowerInvariant(),
+                };
+                pace.Click += (_, _) =>
+                {
+                    var menu = new ContextMenu { PlacementTarget = pace, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+                    foreach (var (label, minutes) in Intervals)
+                    {
+                        var choice = new MenuItem { Header = label, IsChecked = minutes == item.Minutes };
+                        choice.Click += (_, _) => Change(w => w.Items.FirstOrDefault(i => i.Id == item.Id) is { } now ? w.Replace(now with { Minutes = minutes }) : w);
+                        menu.Items.Add(choice);
+                    }
+                    menu.IsOpen = true;
+                };
+                text.Children.Add(pace);
+            }
+        }
+        row.Children.Add(text);
+        return row;
+
+        Button RowButton(string label, string fullName, Action action)
+        {
+            var button = new Button { Content = label, Style = (Style)FindResource("PlainButton"), Margin = new(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(button, fullName);
+            button.Click += (_, _) => action();
+            DockPanel.SetDock(button, Dock.Right);
+            return button;
+        }
+    }
+
+    // Items may have moved on the desktop while a dialog was open, so only the source is replaced.
+    private void SetSource(string id, string source) =>
+        Change(w => w.Items.FirstOrDefault(i => i.Id == id) is { } now ? w.Replace(now with { Source = source }) : w);
+
+    private void ChoosePhoto(WidgetItem item)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a photo",
+            Filter = "Photos|*.jpg;*.jpeg;*.png;*.heic;*.heif;*.webp;*.avif;*.bmp;*.gif;*.tif;*.tiff;*.jxl",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) SetSource(item.Id, dialog.FileName);
+    }
+
+    private void ChooseFolder(WidgetItem item)
+    {
+        var dialog = new OpenFolderDialog { Title = "Choose a folder of photos", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) SetSource(item.Id, dialog.FolderName);
     }
 
     private void Add(WidgetKind kind)
@@ -105,6 +188,12 @@ public partial class WidgetsPage : UserControl
         var before = _settings.Items.Count;
         Change(w => w.Add(kind, Grid));
         if (_settings.Items.Count == before) _problem("There is no free space of that size on your desktop. Remove or move a widget first.");
+        else if (WidgetItem.FamilyOf(kind) == WidgetFamily.Photos && Placed.Children.Count > 0)
+        {
+            // The next step is choosing a picture, so show where.
+            UpdateLayout();
+            (Placed.Children[^1] as FrameworkElement)?.BringIntoView();
+        }
     }
 
     private void OnHexKey(object sender, KeyEventArgs e)

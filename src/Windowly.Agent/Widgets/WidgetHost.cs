@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
@@ -13,9 +14,10 @@ namespace Windowly.Agent.Widgets;
 /// </summary>
 internal static unsafe class WidgetHost
 {
-    public const nuint MinuteTimer = 20, CoverTimer = 21;
+    public const nuint MinuteTimer = 20, CoverTimer = 21, MusicTimer = 22;
+    private const uint MusicMessage = Native.WM_APP + 10, PhotoMessage = Native.WM_APP + 11;
     private const string WindowClass = "Windowly.Widget";
-    private const uint CmdRemove = 1, CmdStudio = 2, CmdKind = 10;
+    private const uint CmdRemove = 1, CmdStudio = 2, CmdNextPhoto = 3, CmdKind = 10;
 
     private sealed class Widget : IDisposable
     {
@@ -24,9 +26,18 @@ internal static unsafe class WidgetHost
         public bool Covered;
         public ComPtr<IDCompositionTarget> Target;
         public ComPtr<IDCompositionVisual2> Root;
+        public ComPtr<IDCompositionRectangleClip> Progress;
+        public WidgetButton Hover, Pressed;
+        public bool Tracking;
+        public Photo? Photo;
+        public string WantedPhoto = "";
+        public int Skipped;
+
+        public (float Width, float Height) Size => (WidgetGrid.Length(Item.Span.Columns), WidgetGrid.Length(Item.Span.Rows));
 
         public void Dispose()
         {
+            Progress.Dispose();
             Target.Dispose();
             Root.Dispose();
             if (Window != HWND.NULL && IsWindow(Window)) DestroyWindow(Window);
@@ -35,6 +46,8 @@ internal static unsafe class WidgetHost
     }
 
     private static readonly List<Widget> Shown = [];
+    private static readonly ConcurrentQueue<(string Id, Photo Photo)> LoadedPhotos = [];
+    private static Track? _track;
     private static WidgetSettings _settings = new();
     private static Func<Func<Settings, Settings>, Settings> _save = null!;
     private static Action _openStudio = null!;
@@ -49,7 +62,11 @@ internal static unsafe class WidgetHost
         Apply(settings);
     }
 
-    public static void Stop() => Clear();
+    public static void Stop()
+    {
+        Clear();
+        MusicPlayer.Stop();
+    }
 
     public static void Apply(WidgetSettings settings)
     {
@@ -80,6 +97,15 @@ internal static unsafe class WidgetHost
             case WM.WM_TIMER when wParam == MinuteTimer:
                 Minute();
                 return true;
+            case MusicMessage:
+                MusicChanged();
+                return true;
+            case PhotoMessage:
+                PhotosLoaded();
+                return true;
+            case WM.WM_TIMER when wParam == MusicTimer:
+                MoveProgress();
+                return true;
             case WM.WM_TIMER when wParam == CoverTimer:
                 CheckCovered();
                 return true;
@@ -104,7 +130,14 @@ internal static unsafe class WidgetHost
             try
             {
                 foreach (var widget in Shown)
-                    if (ClockWidget.HasText(widget.Item.Kind) || widget.Covered || !AnimationsOn) Draw(widget);
+                {
+                    if (widget.Item.Family == WidgetFamily.Photos)
+                    {
+                        if (widget.Photo is { Picture: null }) widget.WantedPhoto = ""; // the folder may be back
+                        AskForPhoto(widget);
+                    }
+                    else if (ClockWidget.HasText(widget.Item.Kind) || ClockWidget.HasHands(widget.Item.Kind) && (widget.Covered || !AnimationsOn)) Draw(widget);
+                }
                 _graphics?.Commit();
             }
             catch (Exception) { Rebuild(); }
@@ -119,13 +152,93 @@ internal static unsafe class WidgetHost
         Native.SetTimer(_agent, MinuteTimer, (uint)(60_000 - now.Second * 1000 - now.Millisecond + 15), 0);
     }
 
-    /// <summary>Watches for windows covering the clocks, only while there are moving hands.</summary>
+    private static void MusicChanged()
+    {
+        var old = _track;
+        _track = MusicPlayer.Latest;
+        if (_track is null ? old is null : _track.LooksLike(old))
+        {
+            MoveProgress(); // only the position is new
+            return;
+        }
+        try
+        {
+            foreach (var widget in Shown.Where(w => w.Item.Family == WidgetFamily.Music)) Draw(widget);
+            _graphics?.Commit();
+        }
+        catch (Exception) { Rebuild(); }
+        MoveProgress();
+    }
+
+    /// <summary>Brings visible progress bars up to date and sleeps until they need the next step.</summary>
+    private static void MoveProgress()
+    {
+        Native.KillTimer(_agent, MusicTimer);
+        if (_track is not { } track || _graphics is null) return;
+        var scale = Screen().Scale;
+        var any = false;
+        foreach (var widget in Shown)
+        {
+            if (widget.Covered || widget.Progress.Get() == null) continue;
+            MusicWidget.SetProgress(widget.Progress.Get(), scale, track);
+            any = true;
+        }
+        if (!any) return;
+        _graphics.Commit();
+        if (track.Playing && track.Progress < 1) Native.SetTimer(_agent, MusicTimer, MusicWidget.StepMilliseconds(scale, track), 0);
+    }
+
+    /// <summary>Loads the picture due now, unless it is already there or on its way.</summary>
+    private static void AskForPhoto(Widget widget)
+    {
+        var item = widget.Item;
+        if (item.Source.Length == 0) { widget.Photo = null; widget.WantedPhoto = ""; return; }
+        var scale = Screen().Scale;
+        var (w, h) = widget.Size;
+        int width = (int)Math.Ceiling(w * scale), height = (int)Math.Ceiling(h * scale);
+        var turn = PhotoRotation.Turn(DateTime.UtcNow, item.Minutes) + widget.Skipped;
+        var key = $"{item.Source}|{(Directory.Exists(item.Source) ? turn : 0)}|{width}x{height}";
+        if (key == widget.WantedPhoto) return;
+        widget.WantedPhoto = key;
+        _ = Task.Run(() =>
+        {
+            LoadedPhotos.Enqueue((item.Id, PhotoWidget.Load(item, key, turn, width, height)));
+            Native.PostMessage(_agent, PhotoMessage, 0, 0);
+        });
+    }
+
+    /// <summary>Decoding needs far more memory than showing the result. It happens rarely, so tidy up at once.</summary>
+    private static void GiveBackMemory()
+    {
+        if (LoadedPhotos.IsEmpty) _ = Task.Run(() => GC.Collect(2, GCCollectionMode.Aggressive, true, true));
+    }
+
+    private static void PhotosLoaded()
+    {
+        try
+        {
+            while (LoadedPhotos.TryDequeue(out var loaded))
+            {
+                if (Shown.Find(w => w.Item.Id == loaded.Id) is not { } widget || widget.WantedPhoto != loaded.Photo.Key) continue;
+                widget.Photo = loaded.Photo;
+                Draw(widget);
+            }
+            _graphics?.Commit();
+            GiveBackMemory();
+        }
+        catch (Exception) { Rebuild(); }
+    }
+
+    /// <summary>True for widgets that move, and so should rest while nobody sees them.</summary>
+    private static bool Moves(WidgetKind kind) => ClockWidget.HasHands(kind) && AnimationsOn || kind == WidgetKind.MediumMusic;
+
+    /// <summary>Watches for windows covering widgets, only while there are some that move.</summary>
     private static void WatchCover()
     {
-        var needed = AnimationsOn && Shown.Any(w => ClockWidget.HasHands(w.Item.Kind));
+        var needed = Shown.Any(w => Moves(w.Item.Kind));
         if (needed)
         {
-            // Foreground, move and minimize events make a revealed clock start again right away.
+            // Foreground, move and minimize events make a revealed widget start again right away.
             if (_windowsHook == HWINEVENTHOOK.NULL)
                 _windowsHook = SetWinEventHook(EVENT.EVENT_SYSTEM_FOREGROUND, EVENT.EVENT_SYSTEM_MINIMIZEEND, HMODULE.NULL, &OnWindowEvent, 0, 0, 0);
             Native.SetTimer(_agent, CoverTimer, 250, 0);
@@ -148,12 +261,14 @@ internal static unsafe class WidgetHost
             var changed = false;
             foreach (var widget in Shown)
             {
-                if (!ClockWidget.HasHands(widget.Item.Kind) || IsCovered(widget.Window) is var covered && covered == widget.Covered) continue;
+                if (!Moves(widget.Item.Kind) || IsCovered(widget.Window) is var covered && covered == widget.Covered) continue;
                 widget.Covered = covered;
-                Draw(widget);
+                if (ClockWidget.HasHands(widget.Item.Kind)) Draw(widget);
                 changed = true;
             }
-            if (changed) _graphics?.Commit();
+            if (!changed) return;
+            _graphics?.Commit();
+            MoveProgress();
         }
         catch (Exception) { Rebuild(); }
     }
@@ -190,6 +305,7 @@ internal static unsafe class WidgetHost
         _graphics?.Dispose();
         _graphics = null;
         Native.KillTimer(_agent, MinuteTimer);
+        Native.KillTimer(_agent, MusicTimer);
         WatchCover();
     }
 
@@ -209,6 +325,7 @@ internal static unsafe class WidgetHost
     private static void Build()
     {
         _rebuildNext = false;
+        FollowMusic();
         if (_settings.Items.Count == 0) { Clear(); return; }
         _graphics ??= new Graphics();
 
@@ -225,12 +342,26 @@ internal static unsafe class WidgetHost
             if (widget is null) Shown.Add(widget = Create(item));
             widget.Item = item;
             Place(widget);
+            if (item.Family == WidgetFamily.Photos) AskForPhoto(widget);
             Draw(widget);
         }
         _graphics.Commit();
         foreach (var widget in Shown) ShowWindow(widget.Window, SW.SW_SHOWNOACTIVATE);
         ScheduleMinute();
         WatchCover();
+        MoveProgress();
+    }
+
+    private static void FollowMusic()
+    {
+        if (_settings.Items.Any(i => i.Family == WidgetFamily.Music))
+        {
+            var agent = _agent;
+            MusicPlayer.Start(() => Native.PostMessage(agent, MusicMessage, 0, 0));
+            return;
+        }
+        MusicPlayer.Stop();
+        _track = null;
     }
 
     private static Widget Create(WidgetItem item)
@@ -270,17 +401,27 @@ internal static unsafe class WidgetHost
     {
         var g = _graphics!;
         var scale = Screen().Scale;
-        var (columns, rows) = widget.Item.Span;
-        float width = WidgetGrid.Length(columns), height = WidgetGrid.Length(rows);
-        var palette = WidgetPalette.For(_settings.Look, _settings.CustomColor);
+        var (width, height) = widget.Size;
+        var item = widget.Item;
+        var palette = WidgetPalette.For(_settings.Look, _settings.CustomColor, item.Family, _track?.Color);
         var now = DateTime.Now;
 
         using ComPtr<IDCompositionVisual2> root = default, body = default;
         Graphics.Check(g.Composition->CreateVisual(root.GetAddressOf()));
         Graphics.Check(g.Composition->CreateVisual(body.GetAddressOf()));
-        g.Draw(body.Get(), width, height, scale, c => ClockWidget.DrawBody(c, widget.Item.Kind, width, height, palette, now));
+        g.Draw(body.Get(), width, height, scale, c =>
+        {
+            switch (item.Family)
+            {
+                case WidgetFamily.Music: MusicWidget.DrawBody(c, item.Kind, width, height, palette, _track, widget.Hover); break;
+                case WidgetFamily.Photos: PhotoWidget.DrawBody(c, item, width, height, palette, widget.Photo, widget.Hover); break;
+                default: ClockWidget.DrawBody(c, item.Kind, width, height, palette, now); break;
+            }
+        });
         Graphics.AddOnTop(root.Get(), body.Get());
         ClockWidget.AddHands(g, root.Get(), widget.Item.Kind, scale, palette, DateTime.Now, AnimationsOn, AnimationsOn && !widget.Covered);
+        widget.Progress.Dispose();
+        widget.Progress = MusicWidget.HasProgress(item.Kind, _track) ? MusicWidget.AddProgress(g, root.Get(), scale, palette, _track!) : default;
         Graphics.Check(widget.Target.Get()->SetRoot((IDCompositionVisual*)root.Get()));
         widget.Root.Dispose();
         widget.Root = new ComPtr<IDCompositionVisual2>(root.Get());
@@ -293,14 +434,36 @@ internal static unsafe class WidgetHost
         {
             switch (message)
             {
-                case WM.WM_NCHITTEST: return HTCAPTION; // the whole widget can be dragged
+                case WM.WM_NCHITTEST: // everything except the buttons can be dragged
+                    RECT r;
+                    GetWindowRect(window, &r);
+                    return ButtonAt(window, (short)(nint)lParam - r.left, (short)((nint)lParam >> 16) - r.top) == WidgetButton.None ? HTCAPTION : HTCLIENT;
+                case WM.WM_MOUSEMOVE:
+                    Hover(window, ButtonAt(window, (short)(nint)lParam, (short)((nint)lParam >> 16)), true);
+                    return 0;
+                case WM.WM_MOUSELEAVE:
+                    Hover(window, WidgetButton.None, false);
+                    return 0;
+                case WM.WM_LBUTTONDOWN or WM.WM_LBUTTONDBLCLK:
+                    if (Shown.Find(w => w.Window == window) is { } down) down.Pressed = ButtonAt(window, (short)(nint)lParam, (short)((nint)lParam >> 16));
+                    return 0;
+                case WM.WM_LBUTTONUP:
+                    Click(window, ButtonAt(window, (short)(nint)lParam, (short)((nint)lParam >> 16)));
+                    return 0;
                 case WM.WM_MOUSEACTIVATE: return MA.MA_NOACTIVATE;
-                case WM.WM_NCLBUTTONDBLCLK: return 0;
+                case WM.WM_NCLBUTTONDBLCLK:
+                    Open(window);
+                    return 0;
                 case WM.WM_WINDOWPOSCHANGING:
                     ((WINDOWPOS*)(nint)lParam)->hwndInsertAfter = HWND.HWND_BOTTOM;
                     break;
                 case WM.WM_EXITSIZEMOVE:
                     Dropped(window);
+                    return 0;
+                case WM.WM_RBUTTONUP:
+                    POINT cursor;
+                    GetCursorPos(&cursor);
+                    ShowMenu(window, cursor.x, cursor.y);
                     return 0;
                 case WM.WM_NCRBUTTONUP:
                     ShowMenu(window, (short)(nint)lParam, (short)((nint)lParam >> 16));
@@ -312,6 +475,64 @@ internal static unsafe class WidgetHost
             Log.Write($"Widget message {message:X}: {e}"); // must not cross back into Windows
         }
         return DefWindowProcW(window, message, wParam, lParam);
+    }
+
+    private static WidgetButton ButtonAt(HWND window, int clientX, int clientY)
+    {
+        if (Shown.Find(w => w.Window == window) is not { } widget) return WidgetButton.None;
+        var scale = Screen().Scale;
+        var (width, height) = widget.Size;
+        float x = clientX / scale, y = clientY / scale;
+        return widget.Item.Family switch
+        {
+            WidgetFamily.Music => MusicWidget.ButtonAt(widget.Item.Kind, x, y, _track),
+            WidgetFamily.Photos => PhotoWidget.ButtonAt(widget.Item, width, height, x, y),
+            _ => WidgetButton.None,
+        };
+    }
+
+    private static void Hover(HWND window, WidgetButton over, bool inside)
+    {
+        if (Shown.Find(w => w.Window == window) is not { } widget) return;
+        if (!inside) (widget.Tracking, widget.Pressed) = (false, WidgetButton.None);
+        else if (!widget.Tracking)
+        {
+            var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME.TME_LEAVE, hwndTrack = window };
+            widget.Tracking = TrackMouseEvent(&track);
+        }
+        if (over == widget.Hover) return;
+        widget.Hover = over;
+        Draw(widget);
+        _graphics?.Commit();
+    }
+
+    private static void Click(HWND window, WidgetButton over)
+    {
+        if (Shown.Find(w => w.Window == window) is not { } widget) return;
+        var button = widget.Pressed;
+        widget.Pressed = WidgetButton.None;
+        if (button != over) return; // let go somewhere else
+        switch (button)
+        {
+            case WidgetButton.Previous: MusicPlayer.Previous(); break;
+            case WidgetButton.Next: MusicPlayer.Next(); break;
+            case WidgetButton.Play when _track is null: Native.ShellExecute(0, "open", "spotify:", null, null, Native.SW_SHOWNORMAL); break;
+            case WidgetButton.Play: MusicPlayer.Toggle(); break;
+            case WidgetButton.Choose: _openStudio(); break;
+        }
+    }
+
+    /// <summary>A double-click opens what the widget shows: the photo, or the music app.</summary>
+    private static void Open(HWND window)
+    {
+        if (Shown.Find(w => w.Window == window) is not { } widget) return;
+        if (widget.Item.Family == WidgetFamily.Photos && widget.Photo is { Path.Length: > 0 } photo)
+            Native.ShellExecute(0, "open", photo.Path, null, null, Native.SW_SHOWNORMAL);
+        else if (widget.Item.Family == WidgetFamily.Music)
+        {
+            var app = _track is null || _track.App.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "spotify:" : @"shell:AppsFolder\" + _track.App;
+            Native.ShellExecute(0, "open", app, null, null, Native.SW_SHOWNORMAL);
+        }
     }
 
     private static void Dropped(HWND window)
@@ -332,16 +553,23 @@ internal static unsafe class WidgetHost
     {
         if (Shown.Find(w => w.Window == window) is not { } widget) return;
         var menu = Native.CreatePopupMenu();
-        foreach (var kind in Enum.GetValues<WidgetKind>())
+        foreach (var kind in WidgetItem.KindsOf(widget.Item.Family))
             Native.AppendMenu(menu, kind == widget.Item.Kind ? Native.MF_CHECKED : 0, CmdKind + (uint)kind, WidgetItem.NameOf(kind));
         Native.AppendMenu(menu, Native.MF_SEPARATOR, 0, null);
-        Native.AppendMenu(menu, 0, CmdStudio, "Change look in Studio");
+        var folder = widget.Item.Family == WidgetFamily.Photos && Directory.Exists(widget.Item.Source);
+        if (folder) Native.AppendMenu(menu, 0, CmdNextPhoto, "Next photo");
+        Native.AppendMenu(menu, 0, CmdStudio, widget.Item.Family == WidgetFamily.Photos ? "Choose photos in Studio" : "Change look in Studio");
         Native.AppendMenu(menu, 0, CmdRemove, "Remove widget");
         Native.SetForegroundWindow(_agent); // otherwise the menu won't close when you click elsewhere
         var command = (uint)Native.TrackPopupMenuEx(menu, Native.TPM_RIGHTBUTTON | Native.TPM_NONOTIFY | Native.TPM_RETURNCMD, x, y, _agent, 0);
         Native.DestroyMenu(menu);
 
         if (command == CmdStudio) _openStudio();
+        else if (command == CmdNextPhoto)
+        {
+            widget.Skipped++;
+            AskForPhoto(widget);
+        }
         else if (command == CmdRemove) SaveItems(s => s.Remove(widget.Item.Id));
         else if (command >= CmdKind && widget.Item with { Kind = (WidgetKind)(command - CmdKind) } is var changed && changed != widget.Item)
         {

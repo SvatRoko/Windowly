@@ -18,7 +18,7 @@
         </Border>
 
         <TextBlock Style="{StaticResource SectionTitle}" Text="Add a widget" />
-        <WrapPanel x:Name="Gallery" />
+        <StackPanel x:Name="Gallery" />
 
         <TextBlock Style="{StaticResource SectionTitle}" Text="On your desktop" />
         <Border Style="{StaticResource Card}" Padding="20,8">

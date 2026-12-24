@@ -121,9 +121,7 @@ internal sealed unsafe class Graphics : IDisposable
             var body = Rounded(0, 0, width, height, radius);
             _c->FillRoundedRectangle(&body, (ID2D1Brush*)fill.Get());
 
-            using var edge = Brush(palette.Edge);
-            var inner = Rounded(.5f, .5f, width - 1, height - 1, radius - .5f);
-            _c->DrawRoundedRectangle(&inner, (ID2D1Brush*)edge.Get(), 1, null);
+            Edge(width, height, radius, palette.Edge);
         }
 
         public void Circle(float x, float y, float radius, Paint paint)
@@ -140,16 +138,110 @@ internal sealed unsafe class Graphics : IDisposable
             _c->FillRoundedRectangle(&bar, (ID2D1Brush*)brush.Get());
         }
 
+        /// <summary>Fills a rounded area with a picture, covering it fully and cutting what sticks out.</summary>
+        public void Image(Picture picture, float x, float y, float width, float height, float radius)
+        {
+            using ComPtr<ID2D1Bitmap> bitmap = default;
+            var format = new D2D1_BITMAP_PROPERTIES
+            {
+                pixelFormat = new D2D1_PIXEL_FORMAT { format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode = D2D1_ALPHA_MODE.D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX = 96, dpiY = 96,
+            };
+            fixed (byte* pixels = picture.Pixels)
+                Check(((ID2D1RenderTarget*)_c)->CreateBitmap(new D2D_SIZE_U { width = (uint)picture.Width, height = (uint)picture.Height }, pixels, (uint)picture.Width * 4, &format, bitmap.GetAddressOf()));
+            var zoom = MathF.Max(width / picture.Width, height / picture.Height);
+            var place = new D2D_MATRIX_3X2_F();
+            place.Anonymous.Anonymous1.m11 = place.Anonymous.Anonymous1.m22 = zoom;
+            place.Anonymous.Anonymous1.dx = x + (width - picture.Width * zoom) / 2;
+            place.Anonymous.Anonymous1.dy = y + (height - picture.Height * zoom) / 2;
+            var look = new D2D1_IMAGE_BRUSH_PROPERTIES
+            {
+                sourceRectangle = new D2D_RECT_F { right = picture.Width, bottom = picture.Height },
+                extendModeX = D2D1_EXTEND_MODE.D2D1_EXTEND_MODE_CLAMP, extendModeY = D2D1_EXTEND_MODE.D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode = D2D1_INTERPOLATION_MODE.D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+            };
+            var opacity = new D2D1_BRUSH_PROPERTIES { opacity = 1, transform = place };
+            using ComPtr<ID2D1ImageBrush> brush = default;
+            Check(_c->CreateImageBrush((ID2D1Image*)bitmap.Get(), &look, &opacity, brush.GetAddressOf()));
+            var area = Rounded(x, y, width, height, radius);
+            _c->FillRoundedRectangle(&area, (ID2D1Brush*)brush.Get());
+        }
+
+        /// <summary>A shade that grows toward the bottom of a tile, so white text on a photo stays readable.</summary>
+        public void Shade(float width, float height, float from, float radius)
+        {
+            var stops = stackalloc D2D1_GRADIENT_STOP[2];
+            stops[0].position = from / height;
+            stops[0].color = Color(new(new(10, 14, 20), 0));
+            stops[1].position = 1;
+            stops[1].color = Color(new(new(10, 14, 20), .72));
+            using ComPtr<ID2D1GradientStopCollection> collection = default;
+            Check(((ID2D1RenderTarget*)_c)->CreateGradientStopCollection(stops, 2, D2D1_GAMMA.D2D1_GAMMA_2_2, D2D1_EXTEND_MODE.D2D1_EXTEND_MODE_CLAMP, collection.GetAddressOf()));
+            var line = new D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint = Point(0, 0), endPoint = Point(0, height) };
+            using ComPtr<ID2D1LinearGradientBrush> fill = default;
+            Check(_c->CreateLinearGradientBrush(&line, null, collection.Get(), fill.GetAddressOf()));
+            var area = Rounded(0, 0, width, height, radius);
+            _c->FillRoundedRectangle(&area, (ID2D1Brush*)fill.Get());
+        }
+
+        public void Edge(float width, float height, float radius, Paint paint)
+        {
+            using var brush = Brush(paint);
+            var inner = Rounded(.5f, .5f, width - 1, height - 1, radius - .5f);
+            _c->DrawRoundedRectangle(&inner, (ID2D1Brush*)brush.Get(), 1, null);
+        }
+
+        /// <summary>Draws an icon made of filled shapes on a 24-unit square, with softly rounded corners.</summary>
+        public void Icon(ReadOnlySpan<(float X, float Y)[]> shapes, float x, float y, float size, Paint paint)
+        {
+            // Fill and outline overlap, so a see-through icon is drawn solid and faded as a whole.
+            using var brush = Brush(paint with { Opacity = 1 });
+            var layer = new D2D1_LAYER_PARAMETERS1
+            {
+                contentBounds = new D2D_RECT_F { left = x - 2, top = y - 2, right = x + size + 2, bottom = y + size + 2 },
+                maskTransform = Identity, opacity = (float)paint.Opacity,
+            };
+            _c->PushLayer(&layer, null);
+            using ComPtr<ID2D1Factory> factory = default;
+            ((ID2D1Resource*)_c)->GetFactory(factory.GetAddressOf());
+            using ComPtr<ID2D1StrokeStyle> round = default;
+            var style = new D2D1_STROKE_STYLE_PROPERTIES { lineJoin = D2D1_LINE_JOIN.D2D1_LINE_JOIN_ROUND, miterLimit = 10 };
+            Check(factory.Get()->CreateStrokeStyle(&style, null, 0, round.GetAddressOf()));
+            var s = size / 24;
+            foreach (var shape in shapes)
+            {
+                using ComPtr<ID2D1PathGeometry> path = default;
+                using ComPtr<ID2D1GeometrySink> sink = default;
+                Check(factory.Get()->CreatePathGeometry(path.GetAddressOf()));
+                Check(path.Get()->Open(sink.GetAddressOf()));
+                sink.Get()->BeginFigure(Point(x + shape[0].X * s, y + shape[0].Y * s), D2D1_FIGURE_BEGIN.D2D1_FIGURE_BEGIN_FILLED);
+                foreach (var (px, py) in shape.AsSpan(1)) sink.Get()->AddLine(Point(x + px * s, y + py * s));
+                sink.Get()->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
+                Check(sink.Get()->Close());
+                _c->FillGeometry((ID2D1Geometry*)path.Get(), (ID2D1Brush*)brush.Get(), null);
+                _c->DrawGeometry((ID2D1Geometry*)path.Get(), (ID2D1Brush*)brush.Get(), 1.6f * s, round.Get());
+            }
+            _c->PopLayer();
+        }
+
         public void Line(float x1, float y1, float x2, float y2, float width, Paint paint)
         {
             using var brush = Brush(paint);
             _c->DrawLine(Point(x1, y1), Point(x2, y2), (ID2D1Brush*)brush.Get(), width, null);
         }
 
-        /// <summary>Draws one line of text with its line box starting at y.</summary>
-        public void Text(string text, float x, float y, float size, int weight, Paint paint, float lineHeight = 0, float spacing = 0)
+        /// <summary>Draws one line of text with its line box starting at y. Text wider than maxWidth ends in "…".</summary>
+        public void Text(string text, float x, float y, float size, int weight, Paint paint, float lineHeight = 0, float spacing = 0, float maxWidth = 0)
         {
             using var layout = Layout(text, size, weight, lineHeight == 0 ? size * LineHeight : lineHeight, spacing);
+            if (maxWidth > 0)
+            {
+                using ComPtr<IDWriteInlineObject> dots = default;
+                Check(_write->CreateEllipsisTrimmingSign((IDWriteTextFormat*)layout.Get(), dots.GetAddressOf()));
+                var trimming = new DWRITE_TRIMMING { granularity = DWRITE_TRIMMING_GRANULARITY.DWRITE_TRIMMING_GRANULARITY_CHARACTER };
+                Check(layout.Get()->SetTrimming(&trimming, dots.Get()));
+                Check(layout.Get()->SetMaxWidth(maxWidth));
+            }
             using var brush = Brush(paint);
             _c->DrawTextLayout(Point(x, y), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
@@ -188,6 +280,16 @@ internal sealed unsafe class Graphics : IDisposable
                         one.Get()->SetCharacterSpacing(0, spacing, 0, new DWRITE_TEXT_RANGE { startPosition = 0, length = (uint)text.Length });
                 }
                 return layout;
+            }
+        }
+
+        private static D2D_MATRIX_3X2_F Identity
+        {
+            get
+            {
+                var m = new D2D_MATRIX_3X2_F();
+                m.Anonymous.Anonymous1.m11 = m.Anonymous.Anonymous1.m22 = 1;
+                return m;
             }
         }
 

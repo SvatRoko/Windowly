@@ -91,7 +91,9 @@ public class WidgetSettingsTests
                 {
                     var ground = new Rgb((byte)r, (byte)g, (byte)b);
                     var p = WidgetPalette.For(WidgetLook.Custom, ground.ToString());
-                    Assert.True(WidgetPalette.Contrast(WidgetPalette.Blend(p.Sub, ground), ground) >= 4.5, ground.ToString());
+                    Assert.NotEqual(p.Top, p.Bottom);
+                    foreach (var part in new[] { p.Top.Color, p.Bottom.Color })
+                        Assert.True(WidgetPalette.Contrast(WidgetPalette.Blend(p.Sub, part), part) >= 4.5, $"{ground} at {part}");
                 }
     }
 
@@ -107,6 +109,7 @@ public class WidgetSettingsTests
     public void Text_is_readable_in_every_look(WidgetLook look, string color)
     {
         var p = WidgetPalette.For(look, color);
+        Assert.True(p.Top.Color.Luminance > p.Bottom.Color.Luminance, "every look gets deeper toward the bottom");
         foreach (var wall in new[] { Rgb.Parse("#000000"), Rgb.Parse("#FFFFFF") })
             foreach (var ground in new[] { WidgetPalette.Blend(p.Top, wall), WidgetPalette.Blend(p.Bottom, wall) })
                 foreach (var ink in new[] { p.Ink, p.Sub, p.Accent })
@@ -114,5 +117,81 @@ public class WidgetSettingsTests
                     var contrast = WidgetPalette.Contrast(WidgetPalette.Blend(ink, ground), ground);
                     Assert.True(contrast >= 4.5, $"{look} {color} on {wall}: {contrast:F2}");
                 }
+    }
+}
+
+public class PictureTests
+{
+    private static Picture Fill(int width, int height, Func<int, int, Rgb> color)
+    {
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+            for (var x = 0; x < width; x++)
+            {
+                var (c, i) = (color(x, y), (y * width + x) * 4);
+                (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = (c.B, c.G, c.R, 255);
+            }
+        return new(width, height, pixels);
+    }
+
+    [Fact]
+    public void Vivid_color_wins_over_a_larger_gray_area()
+    {
+        var c = Fill(100, 100, (x, _) => x < 25 ? new(30, 90, 200) : new(120, 120, 120)).MainColor();
+        Assert.True(c.B > 150 && c.R < 80, c.ToString());
+    }
+
+    [Theory]
+    [InlineData("#FFFFFF")]
+    [InlineData("#FFF200")]
+    [InlineData("#000000")]
+    [InlineData("#1ED760")]
+    public void Music_text_is_readable_on_any_album_color(string album)
+    {
+        var p = WidgetPalette.For(WidgetLook.Color, "", WidgetFamily.Music, Rgb.Parse(album));
+        foreach (var ground in new[] { p.Top.Color, p.Bottom.Color })
+            Assert.True(WidgetPalette.Contrast(WidgetPalette.Blend(p.Sub, ground), ground) >= 4.5);
+    }
+}
+
+public class PhotoTests
+{
+    [Fact]
+    public void Folder_order_is_stable_shuffled_and_photos_only()
+    {
+        var files = Enumerable.Range(0, 30).Select(i => $@"C:\p\{i:00}.jpg").Append(@"C:\p\notes.txt").ToArray();
+        var order = PhotoRotation.Order(files, "a");
+        Assert.Equal(30, order.Count);
+        Assert.Equal(order, PhotoRotation.Order(files.Reverse(), "a"));
+        Assert.NotEqual(order, PhotoRotation.Order(files, "b"));
+        Assert.NotEqual(order, order.Order());
+    }
+
+    [Fact]
+    public void Picture_changes_once_per_interval()
+    {
+        var t = new DateTime(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(PhotoRotation.Turn(t, 60), PhotoRotation.Turn(t.AddMinutes(59), 60));
+        Assert.Equal(PhotoRotation.Turn(t, 60) + 1, PhotoRotation.Turn(t.AddMinutes(60), 60));
+    }
+
+    [Theory]
+    [InlineData(4000, 3000, 340, 160)]
+    [InlineData(3000, 4000, 160, 160)]
+    [InlineData(50, 2000, 340, 340)]
+    public void Crop_fills_the_widget_and_stays_inside(double w, double h, double tw, double th)
+    {
+        var c = PhotoRotation.Crop(w, h, tw, th);
+        Assert.Equal(tw / th, c.Width / c.Height, 6);
+        Assert.True(c.X >= 0 && c.Y >= 0 && c.X + c.Width <= w + 1e-6 && c.Y + c.Height <= h + 1e-6);
+        Assert.True(Math.Abs(c.Width - w) < 1e-6 || Math.Abs(c.Height - h) < 1e-6);
+    }
+
+    [Fact]
+    public void Every_kind_has_a_name_and_a_family()
+    {
+        var kinds = Enum.GetValues<WidgetKind>();
+        Assert.Equal(kinds.Length, kinds.Select(WidgetItem.NameOf).Distinct().Count());
+        Assert.Equal(kinds, Enum.GetValues<WidgetFamily>().SelectMany(WidgetItem.KindsOf));
     }
 }

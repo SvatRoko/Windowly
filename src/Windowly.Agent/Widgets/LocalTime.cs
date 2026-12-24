@@ -9,6 +9,8 @@ internal static unsafe partial class LocalTime
     public static string Weekday(DateTime now) => Format(now, false, 0, "dddd");
     public static string Date(DateTime now) => Format(now, false, 0, MonthDayPattern());
 
+    public static string Month(DateTime t, bool withYear) => Format(t, false, 0, withYear ? "MMMM yyyy" : "MMMM");
+
     /// <summary>The month-and-day order of the user's region, such as "MMMM d" or "d MMMM".</summary>
     private static string MonthDayPattern()
     {

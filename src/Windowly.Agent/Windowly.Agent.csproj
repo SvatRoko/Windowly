@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <!-- The versioned target adds Windows' media controls, which the music widget reads. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <AssemblyName>Windowly</AssemblyName>
     <RootNamespace>Windowly.Agent</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

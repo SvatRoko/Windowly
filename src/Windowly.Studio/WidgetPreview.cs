@@ -46,9 +46,78 @@ internal sealed class WidgetPreview : FrameworkElement
                 break;
             case WidgetKind.AnalogClock: Face(dc, 80, 80, 136, now); break;
             case WidgetKind.LargeClock: Face(dc, 170, 170, 300, now); break;
+            case WidgetKind.SmallMusic:
+                Cover(dc, new Rect(16, 16, 72, 72), 12);
+                Text(dc, "Song title", 16, 108, 14, FontWeights.SemiBold, _palette.Ink);
+                Text(dc, "Artist", 16, 126.5, 13, FontWeights.Normal, _palette.Sub);
+                Pause(dc, 122, 38);
+                break;
+            case WidgetKind.CoverMusic: Cover(dc, new Rect(0, 0, _width, _height), 26); break;
+            case WidgetKind.MediumMusic:
+                Cover(dc, new Rect(16, 16, 128, 128), 14);
+                Text(dc, "Song title", 162, 16, 17, FontWeights.SemiBold, _palette.Ink);
+                Text(dc, "Artist", 162, 38.6, 14, FontWeights.Normal, _palette.Sub);
+                dc.DrawRoundedRectangle(Brush(_palette.Chip), null, new Rect(162, 76.6, 162, 4), 2, 2);
+                dc.DrawRoundedRectangle(Brush(_palette.Ink), null, new Rect(162, 76.6, 62, 4), 2, 2);
+                Pause(dc, 243, 122);
+                Arrows(dc, 184, 122, -1);
+                Arrows(dc, 302, 122, 1);
+                break;
+            case WidgetKind.SmallPhoto or WidgetKind.MediumPhoto or WidgetKind.LargePhoto: Landscape(dc); break;
         }
         dc.Pop();
     }
+
+    private static void Cover(DrawingContext dc, Rect r, double radius)
+    {
+        dc.PushClip(new RectangleGeometry(r, radius, radius));
+        dc.DrawRectangle(new LinearGradientBrush(Hex("#F0A25E"), Hex("#C9503C"), 90), null, r);
+        dc.DrawEllipse(new SolidColorBrush(Hex("#FFE3B0")), null, new Point(r.X + r.Width * .66, r.Y + r.Height * .36), r.Width * .13, r.Width * .13);
+        dc.DrawEllipse(new SolidColorBrush(Hex("#8E2F35")), null, new Point(r.X + r.Width * .85, r.Y + r.Height * 1.08), r.Width * .62, r.Height * .4);
+        dc.DrawEllipse(new SolidColorBrush(Hex("#43182C")), null, new Point(r.X + r.Width * .12, r.Y + r.Height * 1.12), r.Width * .66, r.Height * .39);
+        dc.Pop();
+    }
+
+    private void Landscape(DrawingContext dc)
+    {
+        double w = _width, h = _height;
+        dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), 26, 26));
+        dc.DrawRectangle(new SolidColorBrush(Hex("#F2C9A6")), null, new Rect(0, 0, w, h));
+        dc.DrawEllipse(new SolidColorBrush(Hex("#FFF1D6")), null, new Point(w * .66, h * .28), h * .08, h * .08);
+        dc.DrawGeometry(new SolidColorBrush(Hex("#8C7A93")), null, Hill((0, .5), (.2, .28), (.32, .42), (.5, .18), (.7, .42), (.82, .3), (1, .5)));
+        dc.DrawGeometry(new SolidColorBrush(Hex("#4E5A6E")), null, Hill((0, .56), (.3, .5), (.6, .55), (1, .49)));
+        dc.DrawRectangle(new SolidColorBrush(Hex("#C99A8C")), null, new Rect(0, h * .62, w, h * .38));
+        dc.DrawGeometry(new SolidColorBrush(Hex("#2C3345")), null, Hill((0, .88), (.3, .84), (.62, .91), (1, .83)));
+        dc.Pop();
+
+        Geometry Hill(params (double X, double Y)[] points)
+        {
+            var figure = new PathFigure { StartPoint = new Point(0, h), IsClosed = true };
+            foreach (var (x, y) in points) figure.Segments.Add(new LineSegment(new Point(x * w, y * h), false));
+            figure.Segments.Add(new LineSegment(new Point(w, h), false));
+            return new PathGeometry([figure]);
+        }
+    }
+
+    private void Pause(DrawingContext dc, double x, double y)
+    {
+        dc.DrawEllipse(Brush(_palette.Chip), null, new Point(x, y), 22, 22);
+        dc.DrawRoundedRectangle(Brush(_palette.Ink), null, new Rect(x - 5.3, y - 7.1, 4.2, 14.2), .7, .7);
+        dc.DrawRoundedRectangle(Brush(_palette.Ink), null, new Rect(x + 1.1, y - 7.1, 4.2, 14.2), .7, .7);
+    }
+
+    private void Arrows(DrawingContext dc, double x, double y, int direction)
+    {
+        foreach (var start in (ReadOnlySpan<double>)[-7, .5])
+        {
+            var figure = new PathFigure { StartPoint = new Point(x + direction * start, y - 6), IsClosed = true };
+            figure.Segments.Add(new LineSegment(new Point(x + direction * start, y + 6), false));
+            figure.Segments.Add(new LineSegment(new Point(x + direction * (start + 7.8), y), false));
+            dc.DrawGeometry(Brush(_palette.Ink), null, new PathGeometry([figure]));
+        }
+    }
+
+    private static Color Hex(string text) => (Color)ColorConverter.ConvertFromString(text);
 
     private void Face(DrawingContext dc, double cx, double cy, double size, DateTime now)
     {
