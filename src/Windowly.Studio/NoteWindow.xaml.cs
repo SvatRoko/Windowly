@@ -22,7 +22,7 @@ public partial class NoteWindow : Window
         _store.TryLoad(out var settings);
         ThemeResources.Apply(Application.Current.Resources, Theme.From(settings.Theme));
         InitializeComponent();
-        var note = settings.Widgets.Items.FirstOrDefault(i => i.Id == id) ?? new WidgetItem();
+        var note = settings.Widgets.Items.Concat(settings.Widgets.PutAway).FirstOrDefault(i => i.Id == id) ?? new WidgetItem();
         NoteTitle.Text = note.Title;
         NoteText.Text = Note.Plain(note.Text);
         Checklist.IsChecked = note.Checklist;

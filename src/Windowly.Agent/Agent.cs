@@ -17,7 +17,7 @@ internal static unsafe class Agent
     private const uint TrayMessage = WM_APP + 1;
     private const nuint ReloadTimer = 1, TrayRetryTimer = 2;
     private const nint AppIconResource = 32512;
-    private const nuint CmdStudio = 1, CmdStartup = 2, CmdFolder = 3, CmdQuit = 4;
+    private const nuint CmdStudio = 1, CmdStartup = 2, CmdFolder = 3, CmdQuit = 4, CmdUndoLayout = 5, CmdLayout = 100;
 
     private static readonly SettingsStore Store = new(AppPaths.SettingsFile);
     private static readonly Autostart Startup = new();
@@ -192,6 +192,19 @@ internal static unsafe class Agent
         var menu = CreatePopupMenu();
         AppendMenu(menu, MF_STRING, CmdStudio, "Open Windowly Studio");
         AppendMenu(menu, MF_STRING, CmdFolder, "Open settings folder");
+        var layouts = _settings.Widgets.Layouts;
+        if (layouts.Count > 0)
+        {
+            var list = CreatePopupMenu(); // Windows removes it together with the menu it is in
+            for (var i = 0; i < layouts.Count; i++)
+                AppendMenu(list, MF_STRING | (_settings.Widgets.IsShowing(layouts[i]) ? MF_CHECKED : 0), CmdLayout + (nuint)i, layouts[i].Name.Replace("&", "&&"));
+            if (_settings.Widgets.Previous is not null)
+            {
+                AppendMenu(list, MF_SEPARATOR, 0, null);
+                AppendMenu(list, MF_STRING, CmdUndoLayout, "Undo last layout");
+            }
+            AppendMenu(menu, MF_POPUP, (nuint)list, "Layouts");
+        }
         AppendMenu(menu, MF_SEPARATOR, 0, null);
         AppendMenu(menu, MF_STRING | (_settings.StartAtSignIn ? MF_CHECKED : 0), CmdStartup, "Start at sign-in");
         AppendMenu(menu, MF_SEPARATOR, 0, null);
@@ -211,7 +224,15 @@ internal static unsafe class Agent
                 ApplySettings(); // the folder watch then picks up anything else in the file
                 break;
             case CmdQuit: DestroyWindow(_window); break;
+            case CmdUndoLayout: ChangeLayout(w => w.UndoLayout()); break;
+            case >= CmdLayout when (int)(command - CmdLayout) is var i && i < layouts.Count: ChangeLayout(w => w.ApplyLayout(layouts[i].Id)); break;
         }
+    }
+
+    private static void ChangeLayout(Func<WidgetSettings, WidgetSettings> change)
+    {
+        _settings = Store.Update(s => s with { Widgets = change(s.Widgets) });
+        WidgetHost.Apply(_settings.Widgets);
     }
 
     private static void OpenStudio(string? page = null)

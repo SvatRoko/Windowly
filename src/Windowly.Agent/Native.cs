@@ -9,7 +9,7 @@ internal static unsafe partial class Native
         WM_TIMER = 0x0113, WM_HOTKEY = 0x0312, WM_APP = 0x8000, NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
     public const uint NIM_ADD = 0, NIM_DELETE = 2, NIM_SETVERSION = 4;
     public const uint NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_SHOWTIP = 0x80, NOTIFYICON_VERSION_4 = 4;
-    public const uint MF_STRING = 0, MF_CHECKED = 8, MF_SEPARATOR = 0x800;
+    public const uint MF_STRING = 0, MF_CHECKED = 8, MF_POPUP = 0x10, MF_SEPARATOR = 0x800;
     public const uint TPM_RIGHTBUTTON = 2, TPM_BOTTOMALIGN = 0x20, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
     public const uint FILE_NOTIFY_CHANGE_FILE_NAME = 1, FILE_NOTIFY_CHANGE_LAST_WRITE = 0x10;
     public const uint QS_ALLINPUT = 0x04FF, MWMO_INPUTAVAILABLE = 4, INFINITE = 0xFFFFFFFF, PM_REMOVE = 1;

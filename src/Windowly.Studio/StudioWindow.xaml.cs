@@ -29,6 +29,7 @@ public partial class StudioWindow : Window
 
         WindowRules.Attach(Change, ShowProblem);
         WidgetChoices.Attach(Change, ShowProblem);
+        WidgetLayouts.Attach(Change, ShowProblem);
         SettingsPath.Text = AppPaths.SettingsFile;
         RadiusSlider.Maximum = ThemeSettings.MaxCornerRadius;
         foreach (var (name, color) in Theme.Accents)
@@ -94,6 +95,7 @@ public partial class StudioWindow : Window
 
         WindowRules.Render(_settings.Windows);
         WidgetChoices.Render(_settings.Widgets);
+        WidgetLayouts.Render(_settings.Widgets);
 
         var now = DateTime.Now;
         PreviewDay.Text = now.ToString("dddd");
@@ -128,6 +130,7 @@ public partial class StudioWindow : Window
         GeneralPage.Visibility = GeneralNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         WindowRules.Visibility = WindowsNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         WidgetChoices.Visibility = WidgetsNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        WidgetLayouts.Visibility = LayoutsNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AppearancePage.Visibility = AppearanceNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 

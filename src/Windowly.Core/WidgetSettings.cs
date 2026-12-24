@@ -111,23 +111,50 @@ public sealed record WidgetSettings
     public WeatherPlace? Place { get; set; }
     public IReadOnlyList<WidgetItem> Items { get; set; } = [];
 
+    public IReadOnlyList<SavedLayout> Layouts { get; set; } = [];
+
+    /// <summary>Notes that aren't in the layout on the desktop. They are kept here so their text is never lost.</summary>
+    public IReadOnlyList<WidgetItem> PutAway { get; set; } = [];
+
+    /// <summary>The desktop before the last layout was applied.</summary>
+    public SavedLayout? Previous { get; set; }
+
     /// <summary>Cleans hand-edited values: unknown kinds go, ids become unique.</summary>
     public WidgetSettings Normalized()
     {
-        var ids = new HashSet<string>();
+        HashSet<string> ids = [], layoutIds = [];
         return this with
         {
             Look = Enum.IsDefined(Look) ? Look : WidgetLook.Color,
             CustomColor = Rgb.TryParse(CustomColor, out var c) ? c.ToString() : DefaultCustomColor,
             Calendars = (Calendars ?? []).Where(c => c is not null && !string.IsNullOrEmpty(c.Secret)).Select(c => c with { Name = c.Name ?? "" }).ToArray(),
             Place = Place is { IsValid: true } p ? p with { Name = string.IsNullOrWhiteSpace(p.Name) ? "Weather" : p.Name } : null,
-            Items = (Items ?? []).Where(i => i is not null && Enum.IsDefined(i.Kind)).Select(i =>
+            Items = Clean(Items, ids),
+            PutAway = Clean(PutAway, ids).Where(i => i.Family == WidgetFamily.Notes).ToArray(),
+            Layouts = (Layouts ?? []).Where(l => l is not null).Select(l => CleanLayout(l) with
             {
-                var id = string.IsNullOrWhiteSpace(i.Id) ? NewId() : i.Id;
-                while (!ids.Add(id)) id = NewId();
-                return i with { Id = id, Column = Math.Max(0, i.Column), Row = Math.Max(0, i.Row), Source = i.Source ?? "", Title = i.Title ?? "", Text = i.Text ?? "", Minutes = Math.Clamp(i.Minutes, 1, 7 * 24 * 60) };
+                Id = Unique(l.Id, layoutIds), Name = string.IsNullOrWhiteSpace(l.Name) ? "Layout" : l.Name.Trim(),
             }).ToArray(),
+            Previous = Previous is null ? null : CleanLayout(Previous),
         };
+
+        static SavedLayout CleanLayout(SavedLayout l) => l with
+        {
+            Name = l.Name ?? "",
+            Look = Enum.IsDefined(l.Look) ? l.Look : WidgetLook.Color,
+            CustomColor = Rgb.TryParse(l.CustomColor, out var c) ? c.ToString() : DefaultCustomColor,
+            Items = Clean(l.Items, []).Select(Core.Layouts.WithoutText).ToArray(),
+        };
+
+        static string Unique(string? id, HashSet<string> taken)
+        {
+            if (string.IsNullOrWhiteSpace(id)) id = NewId();
+            while (!taken.Add(id)) id = NewId();
+            return id;
+        }
+
+        static WidgetItem[] Clean(IReadOnlyList<WidgetItem>? items, HashSet<string> taken) =>
+            (items ?? []).Where(i => i is not null && Enum.IsDefined(i.Kind)).Select(i => i with { Id = Unique(i.Id, taken), Column = Math.Max(0, i.Column), Row = Math.Max(0, i.Row), Source = i.Source ?? "", Title = i.Title ?? "", Text = i.Text ?? "", Minutes = Math.Clamp(i.Minutes, 1, 7 * 24 * 60) }).ToArray();
     }
 
     public WidgetSettings Add(WidgetKind kind, WidgetGrid grid)
@@ -138,15 +165,27 @@ public sealed record WidgetSettings
             : this;
     }
 
-    public WidgetSettings Remove(string id) => this with { Items = Items.Where(i => i.Id != id).ToArray() };
+    /// <summary>Takes a widget off the desktop. A note is deleted for good, so layouts forget it too.</summary>
+    public WidgetSettings Remove(string id)
+    {
+        var note = Items.Concat(PutAway).Any(i => i.Id == id && i.Family == WidgetFamily.Notes);
+        WidgetItem[] Without(IReadOnlyList<WidgetItem> items) => items.Where(i => i.Id != id).ToArray();
+        return this with
+        {
+            Items = Without(Items),
+            PutAway = Without(PutAway),
+            Layouts = note ? Layouts.Select(l => l with { Items = Without(l.Items) }).ToArray() : Layouts,
+            Previous = note && Previous is { } p ? p with { Items = Without(p.Items) } : Previous,
+        };
+    }
 
     public WidgetSettings Replace(WidgetItem item) => this with { Items = Items.Select(i => i.Id == item.Id ? item : i).ToArray() };
 
-    /// <summary>Changes one widget as it is saved now, leaving anything edited elsewhere alone.</summary>
+    /// <summary>Changes one widget as it is saved now, leaving anything edited elsewhere alone. Reaches notes that are put away too.</summary>
     public WidgetSettings Edit(string id, Func<WidgetItem, WidgetItem> change) =>
-        this with { Items = Items.Select(i => i.Id == id ? change(i) : i).ToArray() };
+        this with { Items = Items.Select(i => i.Id == id ? change(i) : i).ToArray(), PutAway = PutAway.Select(i => i.Id == id ? change(i) : i).ToArray() };
 
-    private static string NewId() => Guid.NewGuid().ToString("N")[..8];
+    internal static string NewId() => Guid.NewGuid().ToString("N")[..8];
 }
 
 /// <summary>

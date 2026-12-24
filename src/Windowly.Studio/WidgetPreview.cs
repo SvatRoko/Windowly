@@ -11,7 +11,7 @@ internal sealed class WidgetPreview : FrameworkElement
     private readonly WidgetKind _kind;
     private readonly WidgetPalette _palette;
     private readonly double _width, _height;
-    private const double Zoom = .5;
+    public const double Zoom = .5;
 
     private readonly DayOfWeek _weekStart;
 
