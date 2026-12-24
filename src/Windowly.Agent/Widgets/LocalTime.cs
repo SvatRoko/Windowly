@@ -9,6 +9,11 @@ internal static unsafe partial class LocalTime
     /// <summary>With AM or PM where that is customary, because an event can be at either.</summary>
     public static string EventTime(DateTime t) => Format(t, true, 0x02 /* no seconds */, null).Trim();
 
+    /// <summary>A full hour, as short as this PC writes it: "13" or "1 PM".</summary>
+    public static string Hour(DateTime t) => Format(t, true, 0x01 /* no minutes or seconds */, null).Trim();
+
+    public static string ShortWeekday(DateTime t) => Format(t, false, 0, "ddd");
+
     /// <summary>The first letter of a weekday in the PC's language.</summary>
     public static string WeekdayLetter(DayOfWeek day)
     {

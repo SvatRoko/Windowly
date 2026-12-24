@@ -103,6 +103,45 @@ internal sealed class WidgetPreview : FrameworkElement
                 Text(dc, "Before the trip", 20, 20, 18, FontWeights.SemiBold, _palette.Accent);
                 Ticks(dc, 20, 54, 53, 16, "Book the train", "Pack the camera", "Download playlists", "Water the plants", "Charge the headphones");
                 break;
+            case WidgetKind.SmallWeather:
+                Text(dc, "My location", 18, 18, 14, FontWeights.SemiBold, _palette.Ink);
+                Text(dc, "4°", 17, 31, 42, FontWeights.Light, _palette.Ink);
+                Sky(dc, Windowly.Core.Sky.Cloudy, 16, 85, 22);
+                Text(dc, "Cloudy", 18, 107.5, 13, FontWeights.SemiBold, _palette.Ink);
+                Text(dc, "H 6°  L −1°", 18, 124.5, 13, FontWeights.Normal, _palette.Sub);
+                break;
+            case WidgetKind.SunWeather:
+                Text(dc, "Sunset", 18, 18, 13, FontWeights.Normal, _palette.Sub);
+                Text(dc, new DateTime(2026, 1, 1, 16, 12, 0).ToString("t"), 17, 34, 28, FontWeights.Normal, _palette.Ink);
+                dc.PushTransform(new TranslateTransform(18, 72));
+                var pen = new Pen(Brush(_palette.Sub with { Opacity = _palette.Sub.Opacity * .6 }), 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                dc.DrawGeometry(null, pen, Geometry.Parse("M2 48C28 48 34 6 62 6C90 6 96 48 122 48"));
+                dc.DrawRectangle(Brush(_palette.Line), null, new Rect(0, SunView.Horizon - .5, SunView.Width, 1));
+                var (sunX, sunY) = SunView.Point(.67);
+                dc.DrawEllipse(Brush(_palette.Accent), null, new Point(sunX, sunY), 7, 7);
+                dc.Pop();
+                Text(dc, "Sunrise " + new DateTime(2026, 1, 1, 7, 36, 0).ToString("t"), 18, 126, 12, FontWeights.Normal, _palette.Sub);
+                break;
+            case WidgetKind.MediumWeather:
+                NowAndHours(dc, 15, 85, now);
+                break;
+            case WidgetKind.LargeWeather:
+                NowAndHours(dc, 18, 121, now);
+                dc.DrawRectangle(Brush(_palette.Line), null, new Rect(20, 107, 300, 1));
+                dc.DrawRectangle(Brush(_palette.Line), null, new Rect(20, 206, 300, 1));
+                WeatherDay[] week = [Sample(1, -2, 2, Windowly.Core.Sky.Snow), Sample(2, -1, 4, Windowly.Core.Sky.Cloudy), Sample(3, 0, 7, Windowly.Core.Sky.Clear), Sample(4, 2, 6, Windowly.Core.Sky.Rain)];
+                for (var i = 0; i < week.Length; i++)
+                {
+                    double middle = 229 + i * 28;
+                    Text(dc, week[i].Date.ToString("ddd"), 20, middle - 9, 13, FontWeights.SemiBold, _palette.Ink);
+                    Sky(dc, week[i].Sky, 64, middle - 9, 18);
+                    RightText(dc, WeatherView.Degrees(week[i].Low), 120, middle - 9, 13, FontWeights.Normal, _palette.Sub);
+                    dc.DrawRoundedRectangle(Brush(_palette.Chip), null, new Rect(130, middle - 2, 156, 4), 2, 2);
+                    var (from, to) = WeatherView.Bar(week[i], week);
+                    dc.DrawRoundedRectangle(Brush(_palette.Accent), null, new Rect(130 + from * 156, middle - 2, (to - from) * 156, 4), 2, 2);
+                    RightText(dc, WeatherView.Degrees(week[i].High), 320, middle - 9, 13, FontWeights.SemiBold, _palette.Ink);
+                }
+                break;
         }
         dc.Pop();
     }
@@ -176,6 +215,46 @@ internal sealed class WidgetPreview : FrameworkElement
             var t = Format(text, size, FontWeights.Normal, paint);
             dc.DrawText(t, new Point(cx - t.Width / 2, cy + .35 * size - t.Baseline));
         }
+    }
+
+    private static WeatherDay Sample(int day, double low, double high, Sky sky) => new(DateTime.Today.AddDays(day), low, high, sky, null, null);
+
+    private void NowAndHours(DrawingContext dc, double y, double hours, DateTime now)
+    {
+        Text(dc, "My location", 20, y, 14, FontWeights.SemiBold, _palette.Ink);
+        Text(dc, "4°", 19, y + 14, 42, FontWeights.Light, _palette.Ink);
+        Sky(dc, Windowly.Core.Sky.Cloudy, _width - 43, y, 24);
+        RightText(dc, "Cloudy", _width - 20, y + 26, 12, FontWeights.SemiBold, _palette.Ink);
+        RightText(dc, "H 6°  L −1°", _width - 20, y + 44, 12, FontWeights.Normal, _palette.Sub);
+        (Sky, double)[] skies = [(Windowly.Core.Sky.Cloudy, 4), (Windowly.Core.Sky.Cloudy, 4), (Windowly.Core.Sky.Rain, 3), (Windowly.Core.Sky.Rain, 2), (Windowly.Core.Sky.Snow, 1), (Windowly.Core.Sky.Snow, 0)];
+        var hour = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('t') ? "h tt" : "HH";
+        for (var i = 0; i < 6; i++)
+        {
+            var x = 32 + i * 55.2;
+            Centered(i == 0 ? "Now" : now.AddHours(i).ToString(hour), x, hours, FontWeights.Normal, _palette.Sub);
+            Sky(dc, skies[i].Item1, x - 10, hours + 20, 20);
+            Centered(WeatherView.Degrees(skies[i].Item2), x, hours + 44, FontWeights.SemiBold, _palette.Ink);
+        }
+
+        void Centered(string text, double x, double top, FontWeight weight, Paint paint)
+        {
+            var t = Format(text, 12, weight, paint);
+            dc.DrawText(t, new Point(x - t.Width / 2, top));
+        }
+    }
+
+    private void RightText(DrawingContext dc, string text, double x, double y, double size, FontWeight weight, Paint paint)
+    {
+        var t = Format(text, size, weight, paint);
+        dc.DrawText(t, new Point(x - t.Width, y));
+    }
+
+    private void Sky(DrawingContext dc, Sky sky, double x, double y, double size)
+    {
+        dc.PushTransform(new MatrixTransform(size / 24, 0, 0, size / 24, x, y));
+        var pen = new Pen(Brush(_palette.Ink), WeatherIcon.Pen) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        dc.DrawGeometry(Brush(_palette.Ink), pen, Geometry.Parse(WeatherIcon.Path(sky, true)));
+        dc.Pop();
     }
 
     private void Entry(DrawingContext dc, string title, string when, double x, double y)

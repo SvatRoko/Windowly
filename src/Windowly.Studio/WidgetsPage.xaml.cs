@@ -71,6 +71,7 @@ public partial class WidgetsPage : UserControl
         CustomHex.Text = settings.CustomColor;
         MondaySwitch.IsChecked = settings.WeekStartsOnMonday;
         ShowCalendars(settings);
+        ShowPlace(settings);
 
         var look = (settings.Look, settings.CustomColor + settings.WeekStartsOnMonday);
         if (look != _shownLook) ShowGallery(settings); // otherwise keep it, and with it the keyboard focus
@@ -230,6 +231,63 @@ public partial class WidgetsPage : UserControl
         catch (WebException x) when (x.Status is 404 or 403 or 410) { ShowStatus("Google doesn't recognize that address. Copy the whole “Secret address in iCal format” again."); }
         catch (WebException x) { ShowStatus("That didn't work. " + x.Message); }
         finally { ConnectButton.IsEnabled = true; }
+    }
+
+    private void ShowPlace(WidgetSettings settings)
+    {
+        PlaceName.Text = settings.Place?.Name ?? "My location";
+        PlaceDetail.Text = settings.Place is null ? "Uses Windows' location. If that is off, choose a city below." : "Your own location isn't used.";
+        MyLocation.Visibility = settings.Place is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnMyLocation(object sender, RoutedEventArgs e) => Change(w => w with { Place = null });
+
+    private void OnLink(object sender, System.Windows.Navigation.RequestNavigateEventArgs e) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+
+    private void OnCityKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) OnFind(sender, e);
+    }
+
+    private async void OnFind(object sender, RoutedEventArgs e)
+    {
+        var name = City.Text.Trim();
+        if (name.Length == 0 || !FindButton.IsEnabled) return;
+        FindButton.IsEnabled = false;
+        Cities.Children.Clear();
+        var status = "";
+        try
+        {
+            var language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            var found = await Task.Run(() => PlaceSearch.Read(Web.Get(PlaceSearch.Address(name, language))));
+            if (found.Count == 0) status = $"No place called “{name}” was found. Check the spelling.";
+            foreach (var place in found) Cities.Children.Add(PlaceRow(place));
+        }
+        catch (Exception x) when (x is WebException or FormatException) { status = "That didn't work. " + x.Message; }
+        finally { FindButton.IsEnabled = true; }
+        CityStatus.Text = status;
+        CityStatus.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private UIElement PlaceRow(PlaceSearch.Found place)
+    {
+        var row = new DockPanel { Margin = new(0, 12, 0, 0) };
+        var choose = new Button { Content = "Choose", Style = (Style)FindResource("PlainButton"), Margin = new(8, 0, 0, 0) };
+        AutomationProperties.SetName(choose, $"Choose {place.Name}, {place.Detail}");
+        choose.Click += (_, _) =>
+        {
+            Change(w => w with { Place = new() { Name = place.Name, Latitude = Math.Round(place.Latitude, 2), Longitude = Math.Round(place.Longitude, 2) } });
+            Cities.Children.Clear();
+            City.Text = "";
+        };
+        DockPanel.SetDock(choose, Dock.Right);
+        row.Children.Add(choose);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = place.Name, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = place.Detail, Style = (Style)FindResource("RowDetail"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis });
+        row.Children.Add(text);
+        return row;
     }
 
     private void ShowStatus(string text)

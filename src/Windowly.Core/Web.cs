@@ -24,8 +24,8 @@ public static unsafe partial class Web
             WinHttpSetTimeouts(session, 15_000, 15_000, 20_000, 30_000);
             connection = Check(WinHttpConnect(session, uri.IdnHost, (ushort)uri.Port, 0));
             request = Check(WinHttpOpenRequest(connection, "GET", uri.PathAndQuery, null, null, 0, Secure));
-            uint both = 3;
-            WinHttpSetOption(request, Decompression, &both, sizeof(uint));
+            uint gzip = 1; // not "deflate", which servers write in two ways and Windows reads only one of
+            WinHttpSetOption(request, Decompression, &gzip, sizeof(uint));
             Check(WinHttpSendRequest(request, null, 0, 0, 0, 0, 0));
             Check(WinHttpReceiveResponse(request, 0));
             uint status = 0, size = sizeof(uint);

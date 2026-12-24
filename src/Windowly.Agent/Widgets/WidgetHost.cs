@@ -15,7 +15,7 @@ namespace Windowly.Agent.Widgets;
 internal static unsafe class WidgetHost
 {
     public const nuint MinuteTimer = 20, CoverTimer = 21, MusicTimer = 22;
-    private const uint MusicMessage = Native.WM_APP + 10, PhotoMessage = Native.WM_APP + 11, CalendarMessage = Native.WM_APP + 12;
+    private const uint MusicMessage = Native.WM_APP + 10, PhotoMessage = Native.WM_APP + 11, CalendarMessage = Native.WM_APP + 12, WeatherMessage = Native.WM_APP + 13;
     private const string WindowClass = "Windowly.Widget";
     private const uint CmdRemove = 1, CmdStudio = 2, CmdNextPhoto = 3, CmdEdit = 4, CmdChecklist = 5, CmdKind = 10;
 
@@ -72,7 +72,7 @@ internal static unsafe class WidgetHost
     public static void Apply(WidgetSettings settings)
     {
         if (settings.Look == _settings.Look && settings.CustomColor == _settings.CustomColor &&
-            settings.WeekStartsOnMonday == _settings.WeekStartsOnMonday && settings.Calendars.SequenceEqual(_settings.Calendars) &&
+            settings.WeekStartsOnMonday == _settings.WeekStartsOnMonday && settings.Calendars.SequenceEqual(_settings.Calendars) && settings.Place == _settings.Place &&
             settings.Items.SequenceEqual(_settings.Items) && Shown.Count > 0) return;
         _settings = settings;
         Rebuild();
@@ -102,7 +102,7 @@ internal static unsafe class WidgetHost
             case MusicMessage:
                 MusicChanged();
                 return true;
-            case CalendarMessage:
+            case CalendarMessage or WeatherMessage:
                 TextChanged();
                 return true;
             case PhotoMessage:
@@ -117,7 +117,11 @@ internal static unsafe class WidgetHost
             case WM.WM_DISPLAYCHANGE or WM.WM_TIMECHANGE:
             case WM.WM_SETTINGCHANGE when wParam is SPI.SPI_SETWORKAREA or SPI.SPI_SETCLIENTAREAANIMATION or 0:
             case WM.WM_POWERBROADCAST when wParam == PBT.PBT_APMRESUMEAUTOMATIC:
-                if (message == WM.WM_POWERBROADCAST) CalendarSync.Hurry();
+                if (message == WM.WM_POWERBROADCAST)
+                {
+                    CalendarSync.Hurry();
+                    WeatherSync.Hurry();
+                }
                 if (_settings.Items.Count > 0) Native.SetTimer(_agent, MinuteTimer, 300, 0); // several arrive together
                 _rebuildNext = true;
                 return false;
@@ -147,6 +151,7 @@ internal static unsafe class WidgetHost
                 _graphics?.Commit();
                 TextChanged();
                 FollowCalendars();
+                FollowWeather();
             }
             catch (Exception) { Rebuild(); }
         }
@@ -160,7 +165,7 @@ internal static unsafe class WidgetHost
         Native.SetTimer(_agent, MinuteTimer, (uint)(60_000 - now.Second * 1000 - now.Millisecond + 15), 0);
     }
 
-    /// <summary>Redraws calendars and notes whose words are different now, such as after midnight.</summary>
+    /// <summary>Redraws calendars, notes and weather whose words are different now, such as after midnight.</summary>
     private static void TextChanged()
     {
         try
@@ -181,8 +186,15 @@ internal static unsafe class WidgetHost
     {
         WidgetFamily.Calendar => CalendarWidget.Signature(item.Kind, DateTime.Now),
         WidgetFamily.Notes => NoteWidget.Edited(item, DateTime.Now),
+        WidgetFamily.Weather => WeatherWidget.Signature(item.Kind, _settings.Place),
         _ => "",
     };
+
+    private static void FollowWeather()
+    {
+        var agent = _agent;
+        WeatherSync.Update(_settings.Items.Any(i => i.Family == WidgetFamily.Weather), _settings.Place, () => Native.PostMessage(agent, WeatherMessage, 0, 0));
+    }
 
     private static void FollowCalendars()
     {
@@ -366,6 +378,7 @@ internal static unsafe class WidgetHost
         _rebuildNext = false;
         FollowMusic();
         FollowCalendars();
+        FollowWeather();
         if (_settings.Items.Count == 0) { Clear(); return; }
         _graphics ??= new Graphics();
 
@@ -458,6 +471,7 @@ internal static unsafe class WidgetHost
                 case WidgetFamily.Photos: PhotoWidget.DrawBody(c, item, width, height, palette, widget.Photo, widget.Hover); break;
                 case WidgetFamily.Calendar: CalendarWidget.DrawBody(c, item.Kind, width, height, palette, now, _settings.WeekStartsOnMonday ? DayOfWeek.Monday : DayOfWeek.Sunday, widget.Hover); break;
                 case WidgetFamily.Notes: NoteWidget.DrawBody(c, item, width, height, palette, now, widget.Hover); break;
+                case WidgetFamily.Weather: WeatherWidget.DrawBody(c, item.Kind, width, height, palette, _settings.Place, widget.Hover); break;
                 default: ClockWidget.DrawBody(c, item.Kind, width, height, palette, now); break;
             }
         });
@@ -532,6 +546,7 @@ internal static unsafe class WidgetHost
             WidgetFamily.Photos => PhotoWidget.ButtonAt(widget.Item, width, height, x, y),
             WidgetFamily.Calendar => CalendarWidget.ButtonAt(widget.Item.Kind, height, x, y),
             WidgetFamily.Notes => NoteWidget.ButtonAt(widget.Item, width, height, x, y),
+            WidgetFamily.Weather => WeatherWidget.ButtonAt(height, x, y),
             _ => WidgetButton.None,
         };
     }
@@ -572,7 +587,7 @@ internal static unsafe class WidgetHost
         }
     }
 
-    /// <summary>A double-click opens what the widget shows: the photo, music app, calendar or note.</summary>
+    /// <summary>A double-click opens what the widget shows: the photo, music app, calendar, note or forecast.</summary>
     private static void Open(HWND window)
     {
         if (Shown.Find(w => w.Window == window) is not { } widget) return;
@@ -580,6 +595,8 @@ internal static unsafe class WidgetHost
             Native.ShellExecute(0, "open", photo.Path, null, null, Native.SW_SHOWNORMAL);
         else if (widget.Item.Family == WidgetFamily.Notes) EditNote(widget);
         else if (widget.Item.Family == WidgetFamily.Calendar) Native.ShellExecute(0, "open", "https://calendar.google.com/", null, null, Native.SW_SHOWNORMAL);
+        else if (widget.Item.Family == WidgetFamily.Weather)
+            Native.ShellExecute(0, "open", "https://www.google.com/search?q=" + Uri.EscapeDataString($"weather {_settings.Place?.Name}".Trim()), null, null, Native.SW_SHOWNORMAL);
         else if (widget.Item.Family == WidgetFamily.Music)
         {
             var app = _track is null || _track.App.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "spotify:" : @"shell:AppsFolder\" + _track.App;
@@ -625,7 +642,13 @@ internal static unsafe class WidgetHost
             Native.AppendMenu(menu, 0, CmdEdit, "Edit note");
             Native.AppendMenu(menu, widget.Item.Checklist ? Native.MF_CHECKED : 0, CmdChecklist, "Checklist");
         }
-        Native.AppendMenu(menu, 0, CmdStudio, widget.Item.Family == WidgetFamily.Photos ? "Choose photos in Studio" : widget.Item.Family == WidgetFamily.Calendar ? "Calendars in Studio" : "Change look in Studio");
+        Native.AppendMenu(menu, 0, CmdStudio, widget.Item.Family switch
+        {
+            WidgetFamily.Photos => "Choose photos in Studio",
+            WidgetFamily.Calendar => "Calendars in Studio",
+            WidgetFamily.Weather => "Change place in Studio",
+            _ => "Change look in Studio",
+        });
         Native.AppendMenu(menu, 0, CmdRemove, note ? "Delete note" : "Remove widget");
         Native.SetForegroundWindow(_agent); // otherwise the menu won't close when you click elsewhere
         var command = (uint)Native.TrackPopupMenuEx(menu, Native.TPM_RIGHTBUTTON | Native.TPM_NONOTIFY | Native.TPM_RETURNCMD, x, y, _agent, 0);

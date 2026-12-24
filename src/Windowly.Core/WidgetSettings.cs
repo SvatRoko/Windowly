@@ -13,10 +13,11 @@ public enum WidgetKind
     SmallPhoto, MediumPhoto, LargePhoto,
     DayCalendar, MonthCalendar, MediumCalendar, LargeCalendar,
     SmallNote, MediumNote, LargeNote,
+    SmallWeather, SunWeather, MediumWeather, LargeWeather,
 }
 
 /// <summary>Kinds that show the same thing in different sizes.</summary>
-public enum WidgetFamily { Clock, Music, Photos, Calendar, Notes }
+public enum WidgetFamily { Clock, Music, Photos, Calendar, Notes, Weather }
 
 /// <summary>One widget on the desktop. Column and Row are its top-left grid cell.</summary>
 public sealed record WidgetItem
@@ -47,8 +48,8 @@ public sealed record WidgetItem
 
     public static (int Columns, int Rows) SpanOf(WidgetKind kind) => kind switch
     {
-        WidgetKind.LargeClock or WidgetKind.LargePhoto or WidgetKind.LargeCalendar or WidgetKind.LargeNote => (2, 2),
-        WidgetKind.FullClock or WidgetKind.MediumMusic or WidgetKind.MediumPhoto or WidgetKind.MediumCalendar or WidgetKind.MediumNote => (2, 1),
+        WidgetKind.LargeClock or WidgetKind.LargePhoto or WidgetKind.LargeCalendar or WidgetKind.LargeNote or WidgetKind.LargeWeather => (2, 2),
+        WidgetKind.FullClock or WidgetKind.MediumMusic or WidgetKind.MediumPhoto or WidgetKind.MediumCalendar or WidgetKind.MediumNote or WidgetKind.MediumWeather => (2, 1),
         _ => (1, 1),
     };
 
@@ -70,7 +71,11 @@ public sealed record WidgetItem
         WidgetKind.LargeCalendar => "Large calendar",
         WidgetKind.SmallNote => "Small note",
         WidgetKind.MediumNote => "Wide note",
-        _ => "Large note",
+        WidgetKind.LargeNote => "Large note",
+        WidgetKind.SmallWeather => "Current weather",
+        WidgetKind.SunWeather => "Sunrise and sunset",
+        WidgetKind.MediumWeather => "Hourly weather",
+        _ => "Weather this week",
     };
 
     public static WidgetFamily FamilyOf(WidgetKind kind) => kind switch
@@ -79,7 +84,8 @@ public sealed record WidgetItem
         <= WidgetKind.MediumMusic => WidgetFamily.Music,
         <= WidgetKind.LargePhoto => WidgetFamily.Photos,
         <= WidgetKind.LargeCalendar => WidgetFamily.Calendar,
-        _ => WidgetFamily.Notes,
+        <= WidgetKind.LargeNote => WidgetFamily.Notes,
+        _ => WidgetFamily.Weather,
     };
 
     public static IEnumerable<WidgetKind> KindsOf(WidgetFamily family) => Enum.GetValues<WidgetKind>().Where(k => FamilyOf(k) == family);
@@ -100,6 +106,9 @@ public sealed record WidgetSettings
     public string CustomColor { get; set; } = DefaultCustomColor;
     public bool WeekStartsOnMonday { get; set; } = true;
     public IReadOnlyList<CalendarLink> Calendars { get; set; } = [];
+
+    /// <summary>Where to show the weather for, or null for this PC's own location.</summary>
+    public WeatherPlace? Place { get; set; }
     public IReadOnlyList<WidgetItem> Items { get; set; } = [];
 
     /// <summary>Cleans hand-edited values: unknown kinds go, ids become unique.</summary>
@@ -111,6 +120,7 @@ public sealed record WidgetSettings
             Look = Enum.IsDefined(Look) ? Look : WidgetLook.Color,
             CustomColor = Rgb.TryParse(CustomColor, out var c) ? c.ToString() : DefaultCustomColor,
             Calendars = (Calendars ?? []).Where(c => c is not null && !string.IsNullOrEmpty(c.Secret)).Select(c => c with { Name = c.Name ?? "" }).ToArray(),
+            Place = Place is { IsValid: true } p ? p with { Name = string.IsNullOrWhiteSpace(p.Name) ? "Weather" : p.Name } : null,
             Items = (Items ?? []).Where(i => i is not null && Enum.IsDefined(i.Kind)).Select(i =>
             {
                 var id = string.IsNullOrWhiteSpace(i.Id) ? NewId() : i.Id;
@@ -221,6 +231,7 @@ public sealed record WidgetPalette(
                     WidgetFamily.Clock => OnColor(Rgb.Parse("#47439C"), Rgb.Parse("#2D2A6E")),
                     WidgetFamily.Calendar => OnColor(Rgb.Parse("#A93342"), Rgb.Parse("#7F2033")),
                     WidgetFamily.Notes => OnColor(Rgb.Parse("#8A6516"), Rgb.Parse("#65470B")),
+                    WidgetFamily.Weather => OnColor(Rgb.Parse("#2F6DB0"), Rgb.Parse("#1C4A85")),
                     WidgetFamily.Photos => OnColor(Rgb.Parse("#2E5F62"), Rgb.Parse("#1D4144")),
                     _ when album is { } color => OnAlbum(color),
                     _ => OnColor(Rgb.Parse("#8C4526"), Rgb.Parse("#5E2818")),

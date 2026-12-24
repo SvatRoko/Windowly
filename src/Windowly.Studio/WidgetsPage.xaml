@@ -42,6 +42,29 @@
             </StackPanel>
         </Border>
 
+        <TextBlock Style="{StaticResource SectionTitle}" Text="Weather" />
+        <Border Style="{StaticResource Card}" Padding="20,14">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,12">
+                    <Button x:Name="MyLocation" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Margin="8,0,0,0" Content="Use my location" Click="OnMyLocation" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="PlaceName" FontSize="14" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PlaceDetail" Style="{StaticResource RowDetail}" />
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel>
+                    <Button x:Name="FindButton" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Margin="8,0,0,0" Content="Find city" Click="OnFind" />
+                    <TextBox x:Name="City" Style="{StaticResource PlainTextBox}" MaxLength="80" AutomationProperties.Name="City" KeyDown="OnCityKey" />
+                </DockPanel>
+                <TextBlock x:Name="CityStatus" Style="{StaticResource RowDetail}" Margin="0,10,0,0" FontSize="13" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+                <StackPanel x:Name="Cities" />
+                <TextBlock Style="{StaticResource RowDetail}" Margin="0,12,0,0">
+                    <Run Text="Forecast by" />
+                    <Hyperlink NavigateUri="https://open-meteo.com/" Foreground="{DynamicResource TextBrush}" RequestNavigate="OnLink">Open-Meteo.com</Hyperlink><Run Text=". It gets your position rounded to about 10 km." />
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
         <TextBlock Style="{StaticResource SectionTitle}" Text="On your desktop" />
         <Border Style="{StaticResource Card}" Padding="20,8">
             <StackPanel>

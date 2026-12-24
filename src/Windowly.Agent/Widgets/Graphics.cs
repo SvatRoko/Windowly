@@ -224,6 +224,75 @@ internal sealed unsafe class Graphics : IDisposable
             _c->PopLayer();
         }
 
+        /// <summary>Fills and outlines a path made of M, L, H, A, C and Z, drawn on a 24-unit square unless told otherwise.</summary>
+        public void Path(string path, float x, float y, float size, Paint paint, float pen, bool fill = true, float box = 24)
+        {
+            using var brush = Brush(paint);
+            using ComPtr<ID2D1Factory> factory = default;
+            ((ID2D1Resource*)_c)->GetFactory(factory.GetAddressOf());
+            using ComPtr<ID2D1StrokeStyle> round = default;
+            var style = new D2D1_STROKE_STYLE_PROPERTIES
+            {
+                startCap = D2D1_CAP_STYLE.D2D1_CAP_STYLE_ROUND, endCap = D2D1_CAP_STYLE.D2D1_CAP_STYLE_ROUND,
+                lineJoin = D2D1_LINE_JOIN.D2D1_LINE_JOIN_ROUND, miterLimit = 10,
+            };
+            Check(factory.Get()->CreateStrokeStyle(&style, null, 0, round.GetAddressOf()));
+            using ComPtr<ID2D1PathGeometry> geometry = default;
+            using ComPtr<ID2D1GeometrySink> sink = default;
+            Check(factory.Get()->CreatePathGeometry(geometry.GetAddressOf()));
+            Check(geometry.Get()->Open(sink.GetAddressOf()));
+
+            var s = size / box;
+            var at = 0;
+            var open = false;
+            D2D_POINT_2F here = default;
+            while (at < path.Length)
+            {
+                var command = path[at++];
+                if (command is 'M' && open) sink.Get()->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_OPEN);
+                switch (command)
+                {
+                    case 'M':
+                        here = Next();
+                        sink.Get()->BeginFigure(here, D2D1_FIGURE_BEGIN.D2D1_FIGURE_BEGIN_FILLED);
+                        open = true;
+                        break;
+                    case 'L': sink.Get()->AddLine(here = Next()); break;
+                    case 'H': sink.Get()->AddLine(here = Point(x + Number() * s, here.y)); break;
+                    case 'C':
+                        var curve = new D2D1_BEZIER_SEGMENT { point1 = Next(), point2 = Next(), point3 = Next() };
+                        sink.Get()->AddBezier(&curve);
+                        here = curve.point3;
+                        break;
+                    case 'A':
+                        var arc = new D2D1_ARC_SEGMENT { size = new D2D_SIZE_F { width = Number() * s, height = Number() * s }, rotationAngle = Number() };
+                        arc.arcSize = Number() != 0 ? D2D1_ARC_SIZE.D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE.D2D1_ARC_SIZE_SMALL;
+                        arc.sweepDirection = Number() != 0 ? D2D1_SWEEP_DIRECTION.D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION.D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE;
+                        arc.point = here = Next();
+                        sink.Get()->AddArc(&arc);
+                        break;
+                    case 'Z':
+                        sink.Get()->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
+                        open = false;
+                        break;
+                }
+            }
+            if (open) sink.Get()->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_OPEN);
+            Check(sink.Get()->Close());
+            if (fill) _c->FillGeometry((ID2D1Geometry*)geometry.Get(), (ID2D1Brush*)brush.Get(), null);
+            _c->DrawGeometry((ID2D1Geometry*)geometry.Get(), (ID2D1Brush*)brush.Get(), pen * s, round.Get());
+
+            D2D_POINT_2F Next() => Point(x + Number() * s, y + Number() * s);
+
+            float Number()
+            {
+                while (path[at] == ' ') at++;
+                var start = at;
+                while (at < path.Length && (char.IsAsciiDigit(path[at]) || path[at] is '.' or '-')) at++;
+                return float.Parse(path.AsSpan(start, at - start), System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
         public void Line(float x1, float y1, float x2, float y2, float width, Paint paint)
         {
             using var brush = Brush(paint);
@@ -279,6 +348,19 @@ internal sealed unsafe class Graphics : IDisposable
             var middle = (metrics.widthIncludingTrailingWhitespace + over.right - over.left) / 2;
             using var brush = Brush(paint);
             _c->DrawTextLayout(Point(x - middle, y + digitHeight * size / 2 - Ascent * size), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+
+        /// <summary>Like Text, with the visible end of the last letter at x.</summary>
+        public void TextRight(string text, float x, float y, float size, int weight, Paint paint, float lineHeight = 0)
+        {
+            using var layout = Layout(text, size, weight, lineHeight == 0 ? size * LineHeight : lineHeight, 0);
+            DWRITE_TEXT_METRICS metrics;
+            Check(layout.Get()->GetMetrics(&metrics));
+            Check(layout.Get()->SetMaxWidth(metrics.widthIncludingTrailingWhitespace));
+            DWRITE_OVERHANG_METRICS over;
+            Check(layout.Get()->GetOverhangMetrics(&over));
+            using var brush = Brush(paint);
+            _c->DrawTextLayout(Point(x - metrics.widthIncludingTrailingWhitespace - over.right, y), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
 
         /// <summary>Draws wrapped text. What doesn't fit in the lines given is cut with "…".</summary>
