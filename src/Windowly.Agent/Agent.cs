@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Windowly.Agent.Widgets;
 using Windowly.Core;
+using Windowly.Core.Icons;
 using static Windowly.Agent.Native;
 
 namespace Windowly.Agent;
@@ -15,7 +16,7 @@ internal static unsafe class Agent
     public const uint OpenStudioMessage = WM_APP + 2;
 
     private const uint TrayMessage = WM_APP + 1;
-    private const nuint ReloadTimer = 1, TrayRetryTimer = 2;
+    private const nuint ReloadTimer = 1, TrayRetryTimer = 2, IconTimer = 3;
     private const nint AppIconResource = 32512;
     private const nuint CmdStudio = 1, CmdStartup = 2, CmdFolder = 3, CmdQuit = 4, CmdUndoLayout = 5, CmdLayout = 100;
 
@@ -23,7 +24,8 @@ internal static unsafe class Agent
     private static readonly Autostart Startup = new();
     private static Settings _settings = new();
     private static DateTime _settingsStamp;
-    private static nint _window, _icon;
+    private static nint _window, _icon, _startMenu = InvalidHandle;
+    private static string? _icons;
     private static uint _taskbarCreated;
 
     public static int Run()
@@ -39,6 +41,8 @@ internal static unsafe class Agent
         WindowManager.Start(_window, _settings.Windows);
         WidgetHost.Start(_window, _settings.Widgets, change => _settings = Store.Update(change), () => OpenStudio("--widgets"));
 
+        FollowIcons();
+
         var folder = FindFirstChangeNotification(AppPaths.DataDir, false,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
         if (folder == InvalidHandle) Log.Write("Can't watch the settings folder; changes apply after a restart.");
@@ -50,11 +54,19 @@ internal static unsafe class Agent
 
     private static int MessageLoop(nint folder)
     {
+        var handles = stackalloc nint[2];
         while (true)
         {
-            var count = folder == InvalidHandle ? 0u : 1u;
-            var woke = MsgWaitForMultipleObjectsEx(count, &folder, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (count == 1 && woke == 0)
+            var count = 0u;
+            if (folder != InvalidHandle) handles[count++] = folder;
+            if (_startMenu != InvalidHandle) handles[count++] = _startMenu;
+            var woke = MsgWaitForMultipleObjectsEx(count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (woke < count && handles[woke] == _startMenu)
+            {
+                FindNextChangeNotification(_startMenu);
+                SetTimer(_window, IconTimer, 5000, 0); // an app is being installed or updated; let it finish
+            }
+            else if (woke < count)
             {
                 FindNextChangeNotification(folder);
                 SetTimer(_window, ReloadTimer, 150, 0); // editors save in several steps; wait for the last one
@@ -78,6 +90,35 @@ internal static unsafe class Agent
         ApplySettings();
         WindowManager.Apply(_settings.Windows);
         WidgetHost.Apply(_settings.Widgets);
+        FollowIcons();
+    }
+
+    /// <summary>
+    /// Icons are made by a separate run of this program that closes when it is done, so they never
+    /// take memory here. It is also needed when they were just turned off, to put the originals back.
+    /// </summary>
+    private static void FollowIcons()
+    {
+        var on = _settings.Icons.InStart;
+        if (on != (_startMenu != InvalidHandle))
+        {
+            if (on) _startMenu = FindFirstChangeNotification(StartPlace.Own.Shortcuts, true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            else
+            {
+                FindCloseChangeNotification(_startMenu);
+                _startMenu = InvalidHandle;
+            }
+        }
+        var wanted = on ? $"{_settings.Widgets.Look}{_settings.Widgets.CustomColor}{string.Join("|", _settings.Icons.Choices)}" : "";
+        if (wanted == _icons) return;
+        _icons = wanted;
+        if (on || Directory.Exists(StartPlace.Own.Originals)) MakeIcons();
+    }
+
+    private static void MakeIcons()
+    {
+        KillTimer(_window, IconTimer);
+        ShellExecute(0, "open", Environment.ProcessPath!, "--icons", null, SW_SHOWNORMAL);
     }
 
     private static void ApplySettings()
@@ -160,6 +201,9 @@ internal static unsafe class Agent
                     KillTimer(hwnd, ReloadTimer);
                     ReloadSettings();
                     return 0;
+                case WM_TIMER when wParam == IconTimer:
+                    MakeIcons();
+                    return 0;
                 case WM_TIMER when wParam == TrayRetryTimer:
                     AddTrayIcon();
                     return 0;
@@ -233,6 +277,7 @@ internal static unsafe class Agent
     {
         _settings = Store.Update(s => s with { Widgets = change(s.Widgets) });
         WidgetHost.Apply(_settings.Widgets);
+        FollowIcons();
     }
 
     private static void OpenStudio(string? page = null)

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Windowly.Core.Icons;
 
 namespace Windowly.Core;
 
@@ -10,6 +11,7 @@ public sealed record Settings
     public ThemeSettings Theme { get; set; } = new();
     public WindowSettings Windows { get; set; } = new();
     public WidgetSettings Widgets { get; set; } = new();
+    public IconSettings Icons { get; set; } = new();
 
     /// <summary>Replaces missing or out-of-range values, since the file can be edited by hand.</summary>
     public Settings Normalized() => this with
@@ -17,6 +19,7 @@ public sealed record Settings
         Theme = (Theme ?? new()).Normalized(),
         Windows = (Windows ?? new()).Normalized(),
         Widgets = (Widgets ?? new()).Normalized(),
+        Icons = (Icons ?? new()).Normalized(),
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, SettingsWriter.Json.Settings);

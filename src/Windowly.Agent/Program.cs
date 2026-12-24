@@ -3,6 +3,11 @@ using Windowly.Core;
 
 // Windowly.exe          starts the agent, or opens Studio if it is already running
 // Windowly.exe --quit   asks a running agent to close
+// Windowly.exe --icons  brings the icons in Start in line with the settings, then closes
+// Windowly.exe --shared-icons on <user> | off   the same for shortcuts everyone shares; needs an administrator
+if (args is ["--icons"]) return IconWork.Run();
+if (args is ["--shared-icons", .. var how]) return IconWork.RunShared(how);
+
 var running = Native.FindWindow(Agent.WindowClass, null);
 
 if (args.Contains("--quit"))

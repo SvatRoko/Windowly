@@ -16,6 +16,11 @@ One light app for window sizes, widgets, icons and the taskbar on Windows 11.
 Window rules: in Studio, open Windows, tick apps and choose a preset. `Ctrl+Alt+Shift+B` returns the
 current window to its rule. Rules match an app by its program file name, such as `firefox.exe`.
 
+Icons: Studio can give apps in Start icons that match the widgets. Exact copies of the original
+shortcuts are kept, and turning the switch off puts them back. **Turn it off before you delete Windowly.**
+Shortcuts shared by all users need an administrator's permission once; their originals are in
+`%ProgramFiles%\Windowly`. Microsoft Store apps can't be changed in Start.
+
 Settings are in `%AppData%\Windowly\settings.json`; edits apply as soon as you save.
 Set `WINDOWLY_DATA_DIR` to try things with a separate settings folder, without touching sign-in startup.
 
@@ -30,6 +35,8 @@ Agent idle, 15 seconds, Release build.
   while playing, no growth over 45 songs
 - Stage 3, four calendars and seven notes: 25 MB private memory, 63 MB working set, 0 ms CPU
 - Stage 3, four weather widgets: 22 MB private memory, 48 MB working set, 0 ms CPU
+- Stage 5, icons in Start with one clock: 14 MB private memory, 39 MB working set, 0 to 16 ms CPU in 8 seconds.
+  Icons are made by a separate run that closes when done: about 115 took 15 to 20 seconds and up to 68 MB
 
 Moving clock hands are drawn by Windows' compositor (dwm.exe), not by the agent. Three visible analog
 clocks added about 11% of one CPU core and 2.5% GPU there. Clocks fully behind other windows pause and

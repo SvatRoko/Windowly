@@ -11,6 +11,8 @@ public static class AppPaths
 
     public static string SettingsMutex => @"Local\Windowly.Settings" + (IsIsolated ? ".Test" : "");
 
+    public static string IconsMutex => @"Local\Windowly.Icons" + (IsIsolated ? ".Test" : "");
+
     public static bool IsIsolated => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DataDirVariable));
 
     public static string DataDir =>

@@ -1,0 +1,32 @@
+<UserControl x:Class="Windowly.Studio.IconsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Focusable="False">
+    <StackPanel>
+        <TextBlock Style="{StaticResource Title}" Text="Icons" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <CheckBox x:Name="StartSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Icons in Start" Checked="OnStart" Unchecked="OnStart" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource RowTitle}" Text="Icons in Start" />
+                        <TextBlock Style="{StaticResource RowDetail}" Text="They follow the look of your widgets. Turning this off puts every original back." />
+                    </StackPanel>
+                </DockPanel>
+                <StackPanel x:Name="SharedRow">
+                    <Border Style="{StaticResource RowLine}" />
+                    <DockPanel Style="{StaticResource Row}">
+                        <Button x:Name="SharedButton" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Click="OnShared" />
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Style="{StaticResource RowTitle}" Text="Apps shared by everyone on this PC" />
+                            <TextBlock x:Name="SharedDetail" Style="{StaticResource RowDetail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SectionTitle}" Text="Your apps" />
+        <TextBlock x:Name="AppsHint" Style="{StaticResource RowDetail}" Margin="0,0,0,12" FontSize="13" Text="Click an app to use your own picture or keep its original icon. Apps from the Microsoft Store can't be changed in Start." />
+        <UniformGrid x:Name="Apps" Columns="6" SizeChanged="OnAppsSize" />
+    </StackPanel>
+</UserControl>
