@@ -6,7 +6,10 @@ namespace Windowly.Core.Icons;
 public static unsafe partial class Shell
 {
     private static readonly Guid ShellLinkClass = new("00021401-0000-0000-C000-000000000046"), ShellLinkId = new("000214F9-0000-0000-C000-000000000046"),
-        PersistFileId = new("0000010b-0000-0000-C000-000000000046"), ImageFactoryId = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+        PersistFileId = new("0000010b-0000-0000-C000-000000000046"), ImageFactoryId = new("bcc18b79-ba16-442f-80c4-8a59c30c463b"),
+        ItemId = new("43826d1e-e718-42ee-bc55-a1e261c37bfe"),
+        PropertiesId = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), PropertiesHandler = new("0384e1a4-1523-439c-a4c8-ab911052f586"),
+        EnumItemsId = new("70629033-e363-4a28-a567-0db78006e6d7"), EnumItemsHandler = new("94f60519-2850-4924-aa5a-d15e84868039");
 
     private static readonly string InstallerFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Installer") + "\\";
 
@@ -83,6 +86,77 @@ public static unsafe partial class Shell
         return 0;
     });
 
+    public const string Explorer = "Microsoft.Windows.Explorer";
+
+    /// <summary>Everything in Windows' list of all apps, Store apps included.</summary>
+    public static IReadOnlyList<DockApp> StartApps()
+    {
+        var apps = new List<DockApp>();
+        if (SHCreateItemFromParsingName("shell:AppsFolder", 0, ItemId, out var folder) < 0) return apps;
+        try
+        {
+            nint list;
+            fixed (Guid* handler = &EnumItemsHandler, id = &EnumItemsId)
+                if (((delegate* unmanaged<nint, nint, Guid*, Guid*, nint*, int>)(*(void***)folder)[3])(folder, 0, handler, id, &list) < 0) return apps;
+            try
+            {
+                nint item;
+                uint got;
+                while (((delegate* unmanaged<nint, uint, nint*, uint*, int>)(*(void***)list)[3])(list, 1, &item, &got) == 0 && got == 1)
+                {
+                    try
+                    {
+                        const uint shown = 0, relative = 0x80018001;
+                        var app = new DockApp { Id = ItemName(item, relative), Name = ItemName(item, shown), Path = ItemTarget(item) };
+                        if (app.Id == Explorer) app.Path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                        // Leave out websites, documents and uninstallers.
+                        var isApp = app.Path.Length == 0 ? !app.Id.Contains("://") : StartIcons.AppTypes.Contains(Path.GetExtension(app.Path), StringComparer.OrdinalIgnoreCase);
+                        if (app.Id.Length > 0 && app.Name.Length > 0 && isApp && !app.Name.StartsWith("Uninstall", StringComparison.OrdinalIgnoreCase)) apps.Add(app);
+                    }
+                    finally { Release(item); }
+                }
+            }
+            finally { Release(list); }
+        }
+        finally { Release(folder); }
+        return apps;
+    }
+
+    private static string ItemName(nint item, uint form)
+    {
+        char* text;
+        if (((delegate* unmanaged<nint, uint, char**, int>)(*(void***)item)[5])(item, form, &text) < 0) return "";
+        var name = new string(text);
+        CoTaskMemFree(text);
+        return name;
+    }
+
+    private static string ItemTarget(nint item)
+    {
+        nint details;
+        fixed (Guid* handler = &PropertiesHandler, id = &PropertiesId)
+            if (((delegate* unmanaged<nint, nint, Guid*, Guid*, nint*, int>)(*(void***)item)[3])(item, 0, handler, id, &details) < 0) return "";
+        try
+        {
+            var key = new PropertyKey { Set = new("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), Id = 2 }; // the program an entry opens
+            Variant value = default;
+            if (((delegate* unmanaged<nint, PropertyKey*, Variant*, int>)(*(void***)details)[5])(details, &key, &value) < 0) return "";
+            const ushort text = 31;
+            var path = value.Type == text ? new string((char*)value.Pointer) : "";
+            PropVariantClear(&value);
+            return path;
+        }
+        finally { Release(details); }
+    }
+
+    /// <summary>The name of something Windows can show, such as a hidden Store app, or null.</summary>
+    public static string? NameOf(string source)
+    {
+        if (SHCreateItemFromParsingName(source, 0, ItemId, out var item) < 0) return null;
+        try { return ItemName(item, 0) is { Length: > 0 } name ? name : null; }
+        finally { Release(item); }
+    }
+
     private static T Open<T>(string path, bool write, Func<nint, nint, T> use)
     {
         Check(CoCreateInstance(ShellLinkClass, 0, 1, ShellLinkId, out var link));
@@ -123,6 +197,16 @@ public static unsafe partial class Shell
     [StructLayout(LayoutKind.Sequential)]
     private struct BitmapHeader { public int Size, Width, Height; public short Planes, Bits; public int Compression, ImageSize, X, Y, Used, Important; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey { public Guid Set; public uint Id; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Variant { public ushort Type, A, B, C; public nint Pointer, More; }
+
+    [LibraryImport("ole32")]
+    private static partial int PropVariantClear(Variant* value);
+    [LibraryImport("ole32")]
+    private static partial void CoTaskMemFree(void* memory);
     [LibraryImport("ole32")]
     private static partial int CoInitializeEx(nint reserved, uint flags);
     [LibraryImport("ole32")]

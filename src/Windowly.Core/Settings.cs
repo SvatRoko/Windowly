@@ -12,6 +12,7 @@ public sealed record Settings
     public WindowSettings Windows { get; set; } = new();
     public WidgetSettings Widgets { get; set; } = new();
     public IconSettings Icons { get; set; } = new();
+    public DockSettings Dock { get; set; } = new();
 
     /// <summary>Replaces missing or out-of-range values, since the file can be edited by hand.</summary>
     public Settings Normalized() => this with
@@ -20,6 +21,7 @@ public sealed record Settings
         Windows = (Windows ?? new()).Normalized(),
         Widgets = (Widgets ?? new()).Normalized(),
         Icons = (Icons ?? new()).Normalized(),
+        Dock = (Dock ?? new()).Normalized(),
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, SettingsWriter.Json.Settings);

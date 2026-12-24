@@ -17,12 +17,28 @@ internal sealed unsafe class Graphics : IDisposable
     private const float Ascent = 1.079f, LineHeight = 1.33f;
 
     private ComPtr<ID2D1Device> _d2d;
+    private ComPtr<IDXGIDevice3> _memory;
     private ComPtr<IDWriteFactory> _write;
     private ComPtr<IDCompositionDesktopDevice> _composition;
 
     public IDCompositionDesktopDevice* Composition => _composition.Get();
+    public ID2D1Device* Device => _d2d.Get();
 
-    public Graphics()
+    private static Graphics? _shared;
+    private int _users;
+
+    /// <summary>The devices are costly, so widgets and dock use the same. Dispose gives them back.</summary>
+    public static Graphics Share()
+    {
+        _shared ??= new Graphics();
+        _shared._users++;
+        return _shared;
+    }
+
+    /// <summary>After a failure the next user gets new devices.</summary>
+    public static void Forget() => _shared = null;
+
+    private Graphics()
     {
         // The software device: widgets redraw rarely, and it avoids loading a full graphics driver.
         using ComPtr<ID3D11Device> d3d = default;
@@ -30,6 +46,7 @@ internal sealed unsafe class Graphics : IDisposable
             (uint)D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, null, 0, D3D11.D3D11_SDK_VERSION, d3d.GetAddressOf(), null, null));
         using ComPtr<IDXGIDevice> dxgi = default;
         Check(d3d.As(&dxgi));
+        fixed (IDXGIDevice3** p = _memory) Check(d3d.Get()->QueryInterface(__uuidof<IDXGIDevice3>(), (void**)p));
         fixed (ID2D1Device** p = _d2d) Check(D2D1CreateDevice(dxgi.Get(), null, p));
         fixed (IDCompositionDesktopDevice** p = _composition)
             Check(DCompositionCreateDevice2((IUnknown*)_d2d.Get(), __uuidof<IDCompositionDesktopDevice>(), (void**)p));
@@ -66,16 +83,40 @@ internal sealed unsafe class Graphics : IDisposable
         transform.Anonymous.Anonymous1.dx = offset.x;
         transform.Anonymous.Anonymous1.dy = offset.y;
         c->SetTransform(&transform);
-        try { draw(new Canvas(c, _write.Get())); }
+        try { draw(On(c)); }
         finally { Check(surface.Get()->EndDraw()); }
         Check(visual->SetContent((IUnknown*)surface.Get()));
     }
 
+    public Canvas On(ID2D1DeviceContext* context)
+    {
+        WasUsed = true;
+        return new(context, _write.Get());
+    }
+
+    /// <summary>True when something was drawn since the last <see cref="Rest"/> or since this was last set.</summary>
+    public static bool WasUsed { get; set; }
+
+    /// <summary>Gives back the memory that is only needed while drawing.</summary>
+    public static void Rest()
+    {
+        if (_shared is not null)
+        {
+            _shared.Device->ClearResources(0);
+            _shared._memory.Get()->Trim();
+        }
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        WasUsed = false;
+    }
+
     public void Dispose()
     {
+        if (--_users > 0) return;
+        if (_shared == this) _shared = null;
         _composition.Dispose();
         _write.Dispose();
         _d2d.Dispose();
+        _memory.Dispose();
     }
 
     /// <summary>What widgets draw with.</summary>
@@ -409,6 +450,14 @@ internal sealed unsafe class Graphics : IDisposable
         {
             for (var i = 1; i < points.Length; i++) Line(points[i - 1].X, points[i - 1].Y, points[i].X, points[i].Y, width, paint);
             foreach (var (x, y) in points) Circle(x, y, width / 2, paint);
+        }
+
+        public (float Width, float Height) Measure(string text, float size, int weight)
+        {
+            using var layout = Layout(text, size, weight, size * LineHeight, 0);
+            DWRITE_TEXT_METRICS metrics;
+            Check(layout.Get()->GetMetrics(&metrics));
+            return (metrics.widthIncludingTrailingWhitespace, metrics.height);
         }
 
         private ComPtr<IDWriteTextLayout> Layout(string text, float size, int weight, float lineHeight, float spacing)

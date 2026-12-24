@@ -34,6 +34,7 @@ public partial class App : Application
 
         var window = new StudioWindow();
         if (e.Args.Contains("--widgets")) window.ShowWidgets();
+        if (e.Args.Contains("--dock")) window.ShowDock();
         window.Show();
     }
 

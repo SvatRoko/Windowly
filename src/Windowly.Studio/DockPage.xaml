@@ -1,0 +1,39 @@
+<UserControl x:Class="Windowly.Studio.DockPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Focusable="False">
+    <StackPanel>
+        <TextBlock Style="{StaticResource Title}" Text="Dock" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <CheckBox x:Name="DockSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Show the dock" Checked="OnDock" Unchecked="OnDock" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource RowTitle}" Text="Show the dock" />
+                        <TextBlock Style="{StaticResource RowDetail}" Text="It makes way for windows and comes back when you move the mouse to the bottom of the screen." />
+                    </StackPanel>
+                </DockPanel>
+                <Border Style="{StaticResource RowLine}" />
+                <DockPanel Style="{StaticResource Row}">
+                    <CheckBox x:Name="TaskbarSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Hide the Windows taskbar" Checked="OnTaskbar" Unchecked="OnTaskbar" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource RowTitle}" Text="Hide the Windows taskbar" />
+                        <TextBlock Style="{StaticResource RowDetail}" Text="Move the mouse to the bottom left or right corner to see it, for the clock, sound and Wi-Fi." />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SectionTitle}" Text="In the dock" />
+        <TextBlock Style="{StaticResource RowDetail}" Margin="0,0,0,12" FontSize="13" Text="Click an app to change its icon or remove it. To change the order, drag the icons in the dock itself." />
+        <UniformGrid x:Name="Kept" Columns="6" SizeChanged="OnSize" />
+        <TextBlock x:Name="NoneKept" Style="{StaticResource RowDetail}" FontSize="13" Text="No apps yet. Add some below." Visibility="Collapsed" />
+
+        <TextBlock Style="{StaticResource SectionTitle}" Text="Add apps" />
+        <DockPanel Margin="0,0,0,12">
+            <TextBlock DockPanel.Dock="Left" Style="{StaticResource RowDetail}" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0" Text="Find" />
+            <TextBox x:Name="Search" Style="{StaticResource PlainTextBox}" AutomationProperties.Name="Find an app" TextChanged="OnSearch" />
+        </DockPanel>
+        <UniformGrid x:Name="More" Columns="6" SizeChanged="OnSize" />
+        <TextBlock x:Name="NoneFound" Style="{StaticResource RowDetail}" FontSize="13" Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

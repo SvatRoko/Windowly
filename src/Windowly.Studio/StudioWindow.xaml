@@ -20,6 +20,7 @@
             <RadioButton x:Name="WidgetsNav" Style="{StaticResource NavItem}" Content="Widgets" GroupName="Nav" Checked="OnNavigate" />
             <RadioButton x:Name="LayoutsNav" Style="{StaticResource NavItem}" Content="Layouts" GroupName="Nav" Checked="OnNavigate" />
             <RadioButton x:Name="IconsNav" Style="{StaticResource NavItem}" Content="Icons" GroupName="Nav" Checked="OnNavigate" />
+            <RadioButton x:Name="DockNav" Style="{StaticResource NavItem}" Content="Dock" GroupName="Nav" Checked="OnNavigate" />
             <RadioButton x:Name="AppearanceNav" Style="{StaticResource NavItem}" Content="Appearance" GroupName="Nav" Checked="OnNavigate" />
         </StackPanel>
 
@@ -68,6 +69,7 @@
                 <local:LayoutsPage x:Name="WidgetLayouts" Visibility="Collapsed" />
 
                 <local:IconsPage x:Name="AppIcons" Visibility="Collapsed" />
+                <local:DockPage x:Name="Dock" Visibility="Collapsed" />
 
                 <StackPanel x:Name="AppearancePage" Visibility="Collapsed">
                     <TextBlock Style="{StaticResource Title}" Text="Appearance" />

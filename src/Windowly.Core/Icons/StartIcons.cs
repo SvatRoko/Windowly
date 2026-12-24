@@ -54,7 +54,7 @@ public sealed record StartApp(string Name, string Path, string Id, StartPlace Pl
 /// </summary>
 public static class StartIcons
 {
-    private static readonly string[] AppTypes = [".exe", ".msc", ".com", ".bat", ".cmd"];
+    internal static readonly string[] AppTypes = [".exe", ".msc", ".com", ".bat", ".cmd"];
 
     public static IReadOnlyList<StartApp> Apps(StartPlace place)
     {
@@ -88,12 +88,15 @@ public static class StartIcons
     }
 
     /// <summary>The icon an app gets, or null when its own icon can't be read.</summary>
-    public static IconPixels? Make(StartApp app, Settings settings)
+    public static IconPixels? Make(StartApp app, Settings settings) => Make(app.Name, app.Source, settings);
+
+    /// <param name="original">Something with the app's own icon: a shortcut, a program or an entry in Windows' list of apps.</param>
+    public static IconPixels? Make(string app, string original, Settings settings)
     {
-        var choice = settings.Icons.For(app.Name);
-        if (choice is { Picture: "" }) return Shell.LoadIcon(app.Source);
+        var choice = settings.Icons.For(app);
+        if (choice is { Picture: "" }) return Shell.LoadIcon(original);
         var source = choice is not null && File.Exists(choice.Picture) ? Shell.LoadIcon(choice.Picture, PhotoRotation.IsPhoto(choice.Picture)) : null;
-        source ??= Shell.LoadIcon(app.Source);
+        source ??= Shell.LoadIcon(original);
         return source is null ? null : IconStyle.Make(source, settings.Widgets.Look, settings.Widgets.CustomColor);
     }
 

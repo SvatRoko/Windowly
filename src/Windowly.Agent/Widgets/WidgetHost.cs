@@ -86,6 +86,7 @@ internal static unsafe class WidgetHost
         {
             // The graphics device can disappear, for example after a driver update. Try once with a new one.
             Log.Write($"Widgets are being redrawn after a problem: {e.Message}");
+            Graphics.Forget();
             Clear();
             try { Build(); }
             catch (Exception again) { Log.Write($"Widgets can't be shown: {again}"); Clear(); }
@@ -380,7 +381,7 @@ internal static unsafe class WidgetHost
         FollowCalendars();
         FollowWeather();
         if (_settings.Items.Count == 0) { Clear(); return; }
-        _graphics ??= new Graphics();
+        _graphics ??= Graphics.Share();
 
         var (work, scale) = Screen();
         var wanted = Grid(work, scale).Arrange(_settings.Items);

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Windowly.Agent.Dock;
 using Windowly.Agent.Widgets;
 using Windowly.Core;
 using Windowly.Core.Icons;
@@ -16,7 +17,7 @@ internal static unsafe class Agent
     public const uint OpenStudioMessage = WM_APP + 2;
 
     private const uint TrayMessage = WM_APP + 1;
-    private const nuint ReloadTimer = 1, TrayRetryTimer = 2, IconTimer = 3;
+    private const nuint ReloadTimer = 1, TrayRetryTimer = 2, IconTimer = 3, RestTimer = 4;
     private const nint AppIconResource = 32512;
     private const nuint CmdStudio = 1, CmdStartup = 2, CmdFolder = 3, CmdQuit = 4, CmdUndoLayout = 5, CmdLayout = 100;
 
@@ -40,6 +41,7 @@ internal static unsafe class Agent
         AddTrayIcon();
         WindowManager.Start(_window, _settings.Windows);
         WidgetHost.Start(_window, _settings.Widgets, change => _settings = Store.Update(change), () => OpenStudio("--widgets"));
+        DockHost.Start(_window, _settings, change => _settings = Store.Update(change), () => OpenStudio("--dock"));
 
         FollowIcons();
 
@@ -77,6 +79,11 @@ internal static unsafe class Agent
                 TranslateMessage(msg);
                 DispatchMessage(msg);
             }
+            if (Graphics.WasUsed)
+            {
+                Graphics.WasUsed = false;
+                SetTimer(_window, RestTimer, 3000, 0); // starts over with every drawing, so it fires once all is quiet
+            }
         }
     }
 
@@ -90,6 +97,7 @@ internal static unsafe class Agent
         ApplySettings();
         WindowManager.Apply(_settings.Windows);
         WidgetHost.Apply(_settings.Widgets);
+        DockHost.Apply(_settings);
         FollowIcons();
     }
 
@@ -184,6 +192,7 @@ internal static unsafe class Agent
     {
         try
         {
+            if (DockHost.Handle(msg, wParam, lParam)) return 0;
             if (WindowManager.Handle(msg, wParam, lParam) || WidgetHost.Handle(msg, wParam)) return 0;
             switch (msg)
             {
@@ -201,6 +210,11 @@ internal static unsafe class Agent
                     KillTimer(hwnd, ReloadTimer);
                     ReloadSettings();
                     return 0;
+                case WM_TIMER when wParam == RestTimer:
+                    if (DockHost.IsInUse) return 0; // tries again later
+                    KillTimer(hwnd, RestTimer);
+                    Graphics.Rest();
+                    return 0;
                 case WM_TIMER when wParam == IconTimer:
                     MakeIcons();
                     return 0;
@@ -213,6 +227,7 @@ internal static unsafe class Agent
                 case WM_DESTROY:
                     WindowManager.Stop();
                     WidgetHost.Stop();
+                    DockHost.Stop();
                     ShellNotifyIcon(NIM_DELETE, TrayData());
                     if (_icon != 0) DestroyIcon(_icon);
                     PostQuitMessage(0);
@@ -277,6 +292,7 @@ internal static unsafe class Agent
     {
         _settings = Store.Update(s => s with { Widgets = change(s.Widgets) });
         WidgetHost.Apply(_settings.Widgets);
+        DockHost.Apply(_settings);
         FollowIcons();
     }
 

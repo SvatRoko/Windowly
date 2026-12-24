@@ -11,7 +11,7 @@ public static class IconStyle
     private const float SymbolSize = .66f;
 
     /// <summary>Change this when icons come out differently, so existing ones are made again.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     private static readonly float[] Mask = MakeMask();
 
@@ -58,6 +58,51 @@ public static class IconStyle
                 if (IsFullPicture(icon)) return Tile(Shade(Around(icon, .08f), Around(icon, .92f)), icon.Resized(Size, Size), .16f);
                 return Tile(Shade(White, Color.Hex("#E6E6EB")), Fit(icon, SymbolSize), .5f);
         }
+    }
+
+    /// <summary>The dock's Start button: four panes in the same look as the icons.</summary>
+    public static IconPixels StartButton(WidgetLook look, string customColor)
+    {
+        var custom = Color.Hex(Rgb.TryParse(customColor, out var c) ? c.ToString() : WidgetSettings.DefaultCustomColor);
+        var lightCustom = custom.Light > .5f;
+        var (top, bottom, ink, edge) = look switch
+        {
+            WidgetLook.Dark => (Color.Hex("#303034"), Color.Hex("#151517"), White, .13f),
+            WidgetLook.Light => (White, Color.Hex("#E6E6EB"), Color.Hex("#1C1C1E"), .6f),
+            WidgetLook.Custom => (custom, custom * (lightCustom ? .86f : .67f), lightCustom ? Ink : White, .16f),
+            _ => (Color.Hex("#3E8EF0"), Color.Hex("#1F5FC4"), White, .22f),
+        };
+        return Tile(Shade(top, bottom), Shapes(ink, (68, 68, 57, 11), (131, 68, 57, 11), (68, 131, 57, 11), (131, 131, 57, 11)), edge);
+    }
+
+    /// <summary>For apps without any icon: a plain window.</summary>
+    internal static IconPixels Unknown()
+    {
+        var gray = new Color(120, 124, 134);
+        var frame = Shapes(gray, (40, 56, 176, 26));
+        var hole = Shapes(gray, (56, 96, 144, 12));
+        for (var i = 3; i < frame.Data.Length; i += 4) frame.Data[i] *= 1 - hole.Data[i];
+        return frame;
+    }
+
+    /// <summary>Rounded squares on an empty picture: left, top, size and corner.</summary>
+    private static IconPixels Shapes(Color color, params ReadOnlySpan<(int X, int Y, int Size, int Corner)> squares)
+    {
+        var o = new IconPixels(Size, Size);
+        for (var y = 0; y < Size; y++)
+            for (var x = 0; x < Size; x++)
+            {
+                float cover = 0;
+                foreach (var s in squares)
+                {
+                    float half = s.Size / 2f, dx = Math.Abs(x + .5f - s.X - half) - half + s.Corner, dy = Math.Abs(y + .5f - s.Y - half) - half + s.Corner;
+                    var outside = MathF.Sqrt(Math.Max(dx, 0) * Math.Max(dx, 0) + Math.Max(dy, 0) * Math.Max(dy, 0)) + Math.Min(Math.Max(dx, dy), 0) - s.Corner;
+                    cover = Math.Max(cover, Math.Clamp(.5f - outside, 0, 1));
+                }
+                var p = o[x, y];
+                (p[0], p[1], p[2], p[3]) = (color.R, color.G, color.B, cover);
+            }
+        return o;
     }
 
     /// <summary>What there is to see. Windows puts icons that only exist in small sizes in the middle of a thin frame.</summary>
@@ -277,6 +322,7 @@ public static class IconStyle
         static float Inner(int x, int y)
         {
             const float rim = 2, scale = Size / (Size - 2 * rim);
+            (x, y) = (Math.Min(x, Size - 1 - x), Math.Min(y, Size - 1 - y)); // the same on every side
             int ix = (int)((x + .5f - rim) * scale), iy = (int)((y + .5f - rim) * scale);
             return ix is < 0 or >= Size || iy is < 0 or >= Size ? 0 : Mask[iy * Size + ix];
         }

@@ -4,11 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Microsoft.Win32;
 using Windowly.Core;
 using Windowly.Core.Icons;
 
@@ -60,7 +57,7 @@ public partial class IconsPage : UserControl
             {
                 if (round != Volatile.Read(ref _round)) return; // something changed; a newer run is on its way
                 var stamp = StartIcons.Stamp(app.Name, settings);
-                var picture = Made.GetOrAdd(app.Id + stamp + app.Place.Shortcuts, _ => StartIcons.Make(app, settings) is { } icon ? ToImage(icon) : new BitmapImage());
+                var picture = Made.GetOrAdd(app.Id + stamp + app.Place.Shortcuts, _ => StartIcons.Make(app, settings) is { } icon ? AppTiles.ToImage(icon) : new BitmapImage());
                 Dispatcher.Invoke(() =>
                 {
                     if (round != _round || !_shown.TryGetValue(app.Name, out var shown) || shown.Stamp == stamp) return;
@@ -69,16 +66,6 @@ public partial class IconsPage : UserControl
                 });
             }
         })).ContinueWith(t => Log.Write($"Icons page: {t.Exception!.InnerException}"), TaskContinuationOptions.OnlyOnFaulted);
-    }
-
-    private static BitmapSource ToImage(IconPixels icon)
-    {
-        const int size = 128;
-        var scale = (double)size / Math.Max(icon.Width, icon.Height);
-        var small = icon.Resized(Math.Max(1, (int)(icon.Width * scale)), Math.Max(1, (int)(icon.Height * scale)));
-        var image = BitmapSource.Create(small.Width, small.Height, 96, 96, PixelFormats.Bgra32, null, small.ToBgra(), small.Width * 4);
-        image.Freeze();
-        return image;
     }
 
     private void ShowList(IReadOnlyList<StartApp> apps, int changed, int waiting)
@@ -100,43 +87,10 @@ public partial class IconsPage : UserControl
 
     private Button Tile(string name)
     {
-        var image = new Image { Width = 56, Height = 56 };
-        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        var image = new Image();
         _shown[name] = (image, "");
-        var content = new StackPanel();
-        content.Children.Add(image);
-        content.Children.Add(new TextBlock { Text = name, FontSize = 12, Margin = new(0, 8, 0, 0), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-        var tile = new Button { Style = (Style)FindResource("IconItem"), Content = content, Tag = name, ToolTip = name };
-        AutomationProperties.SetName(tile, name);
-        tile.Click += (_, _) =>
-        {
-            var choice = _settings.Icons.For(name);
-            var menu = new ContextMenu { PlacementTarget = tile, Style = (Style)FindResource("Menu") };
-            menu.Items.Add(Item("Windowly icon", choice is null, () => Choose(name, null)));
-            menu.Items.Add(Item("Original icon", choice is { Picture: "" }, () => Choose(name, "")));
-            menu.Items.Add(Item("Your own picture…", choice is { Picture.Length: > 0 }, () => ChoosePicture(name)));
-            menu.IsOpen = true;
-        };
-        return tile;
-
-        MenuItem Item(string text, bool chosen, Action click)
-        {
-            var item = new MenuItem { Header = text, IsChecked = chosen, Style = (Style)FindResource("MenuChoice") };
-            item.Click += (_, _) => click();
-            return item;
-        }
-    }
-
-    private void Choose(string app, string? picture) => _change(s => s with { Icons = s.Icons.Choose(app, picture) });
-
-    private void ChoosePicture(string app)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = $"Choose a picture for {app}", Filter = "Pictures and icons|*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.heic;*.exe",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-        };
-        if (dialog.ShowDialog(Window.GetWindow(this)) == true) Choose(app, dialog.FileName);
+        return AppTiles.Create(this, name, image, tile => AppTiles.OpenMenu(this, tile,
+            AppTiles.IconChoices(this, name, _settings.Icons, picture => _change(s => s with { Icons = s.Icons.Choose(name, picture) }))));
     }
 
     private async void OnStart(object sender, RoutedEventArgs e)

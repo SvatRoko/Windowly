@@ -28,6 +28,23 @@ internal static class IconWork
         finally { turn.ReleaseMutex(); }
     }
 
+    public static int RunDock(nint window, uint message, string[] apps)
+    {
+        try
+        {
+            if (!new SettingsStore(AppPaths.SettingsFile).TryLoad(out var settings)) return 1;
+            var wanted = apps.Select(a => a.Split('|', 2)).Where(a => a.Length == 2).Select(a => new DockApp { Id = a[0], Path = a[1] }).ToArray();
+            Shell.Run(() => DockIcons.Make(wanted, settings));
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Log.Write($"The dock's icons could not be made: {e}");
+            return 1;
+        }
+        finally { Native.PostMessage(window, message, 0, 0); }
+    }
+
     public static int RunShared(string[] how)
     {
         var place = StartPlace.Shared;
