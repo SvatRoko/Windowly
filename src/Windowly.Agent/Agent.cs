@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Windowly.Agent.Widgets;
 using Windowly.Core;
 using static Windowly.Agent.Native;
 
@@ -36,6 +37,7 @@ internal static unsafe class Agent
         CreateHiddenWindow();
         AddTrayIcon();
         WindowManager.Start(_window, _settings.Windows);
+        WidgetHost.Start(_window, _settings.Widgets, change => _settings = Store.Update(change), OpenStudio);
 
         var folder = FindFirstChangeNotification(AppPaths.DataDir, false,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
@@ -75,6 +77,7 @@ internal static unsafe class Agent
         _settings = loaded;
         ApplySettings();
         WindowManager.Apply(_settings.Windows);
+        WidgetHost.Apply(_settings.Widgets);
     }
 
     private static void ApplySettings()
@@ -140,7 +143,7 @@ internal static unsafe class Agent
     {
         try
         {
-            if (WindowManager.Handle(msg, wParam, lParam)) return 0;
+            if (WindowManager.Handle(msg, wParam, lParam) || WidgetHost.Handle(msg, wParam)) return 0;
             switch (msg)
             {
                 case TrayMessage:
@@ -165,12 +168,17 @@ internal static unsafe class Agent
                     return 0;
                 case WM_DESTROY:
                     WindowManager.Stop();
+                    WidgetHost.Stop();
                     ShellNotifyIcon(NIM_DELETE, TrayData());
                     if (_icon != 0) DestroyIcon(_icon);
                     PostQuitMessage(0);
                     return 0;
             }
-            if (msg == _taskbarCreated && msg != 0) AddTrayIcon();
+            if (msg == _taskbarCreated && msg != 0)
+            {
+                AddTrayIcon();
+                WidgetHost.Rebuild(); // the old desktop took its widgets with it
+            }
         }
         catch (Exception e)
         {

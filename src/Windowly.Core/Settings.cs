@@ -9,12 +9,14 @@ public sealed record Settings
     public bool StartAtSignIn { get; set; } = true;
     public ThemeSettings Theme { get; set; } = new();
     public WindowSettings Windows { get; set; } = new();
+    public WidgetSettings Widgets { get; set; } = new();
 
     /// <summary>Replaces missing or out-of-range values, since the file can be edited by hand.</summary>
     public Settings Normalized() => this with
     {
         Theme = (Theme ?? new()).Normalized(),
         Windows = (Windows ?? new()).Normalized(),
+        Widgets = (Widgets ?? new()).Normalized(),
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, SettingsWriter.Json.Settings);
