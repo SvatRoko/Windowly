@@ -37,7 +37,7 @@ internal static unsafe class Agent
         CreateHiddenWindow();
         AddTrayIcon();
         WindowManager.Start(_window, _settings.Windows);
-        WidgetHost.Start(_window, _settings.Widgets, change => _settings = Store.Update(change), OpenStudio);
+        WidgetHost.Start(_window, _settings.Widgets, change => _settings = Store.Update(change), () => OpenStudio("--widgets"));
 
         var folder = FindFirstChangeNotification(AppPaths.DataDir, false,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
@@ -214,10 +214,10 @@ internal static unsafe class Agent
         }
     }
 
-    private static void OpenStudio()
+    private static void OpenStudio(string? page = null)
     {
         var studio = Path.Combine(AppContext.BaseDirectory, "Studio", "Windowly.Studio.exe");
-        if (ShellExecute(0, "open", studio, null, null, SW_SHOWNORMAL) <= 32)
+        if (ShellExecute(0, "open", studio, page, null, SW_SHOWNORMAL) <= 32)
         {
             Log.Write($"Could not open {studio}");
             MessageBox(0, $"Windowly Studio could not be opened from:\n{studio}", "Windowly", MB_ICONERROR);

@@ -11,6 +11,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        DispatcherUnhandledException += (_, args) => Log.Write($"Studio error: {args.Exception}");
+        if (e.Args is ["--note", var id, .. var rest])
+        {
+            _mutex = new Mutex(false, AppPaths.StudioMutex + ".Note." + id, out var isOnly);
+            if (!isOnly) { Shutdown(); return; } // it is already open
+            new NoteWindow(id, rest is [var x, var y] && int.TryParse(x, out var left) && int.TryParse(y, out var top) ? new Point(left, top) : null).Show();
+            return;
+        }
         _mutex = new Mutex(false, AppPaths.StudioMutex, out var isFirst);
         if (!isFirst)
         {
@@ -24,8 +32,9 @@ public partial class App : Application
             return;
         }
 
-        DispatcherUnhandledException += (_, args) => Log.Write($"Studio error: {args.Exception}");
-        new StudioWindow().Show();
+        var window = new StudioWindow();
+        if (e.Args.Contains("--widgets")) window.ShowWidgets();
+        window.Show();
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode)]

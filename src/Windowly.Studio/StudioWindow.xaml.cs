@@ -52,11 +52,13 @@ public partial class StudioWindow : Window
 
         // Dragging the slider updates the look at once but writes the file only when it settles.
         _saveRadius.Tick += (_, _) => SaveRadius();
-        SourceInitialized += (_, _) => MatchTitleBar();
+        SourceInitialized += (_, _) => MatchTitleBar(this);
         Activated += (_, _) => Reload(); // picks up changes from the tray menu or a text editor
         Closing += (_, _) => { if (_saveRadius.IsEnabled) SaveRadius(); };
         Reload();
     }
+
+    internal void ShowWidgets() => WidgetsNav.IsChecked = true;
 
     private void Reload()
     {
@@ -169,9 +171,9 @@ public partial class StudioWindow : Window
     }
 
     /// <summary>Keeps the real Windows title bar and its buttons, colored to blend into the window.</summary>
-    private void MatchTitleBar()
+    internal static void MatchTitleBar(Window window)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
+        var hwnd = new WindowInteropHelper(window).Handle;
         int dark = 1, caption = Theme.Background.R | Theme.Background.G << 8 | Theme.Background.B << 16;
         DwmSetWindowAttribute(hwnd, 20 /* immersive dark mode */, ref dark, 4);
         DwmSetWindowAttribute(hwnd, 35 /* caption color */, ref caption, 4);

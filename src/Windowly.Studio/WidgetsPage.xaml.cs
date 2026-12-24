@@ -69,8 +69,10 @@ public partial class WidgetsPage : UserControl
         foreach (RadioButton swatch in Colors.Children) swatch.IsChecked = (string)swatch.Tag == settings.CustomColor;
         CustomRow.Visibility = settings.Look == WidgetLook.Custom ? Visibility.Visible : Visibility.Collapsed;
         CustomHex.Text = settings.CustomColor;
+        MondaySwitch.IsChecked = settings.WeekStartsOnMonday;
+        ShowCalendars(settings);
 
-        var look = (settings.Look, settings.CustomColor);
+        var look = (settings.Look, settings.CustomColor + settings.WeekStartsOnMonday);
         if (look != _shownLook) ShowGallery(settings); // otherwise keep it, and with it the keyboard focus
         _shownLook = look;
 
@@ -97,7 +99,7 @@ public partial class WidgetsPage : UserControl
         {
             var name = WidgetItem.NameOf(kind);
             var content = new StackPanel();
-            content.Children.Add(new WidgetPreview(kind, palette));
+            content.Children.Add(new WidgetPreview(kind, palette, settings.WeekStartsOnMonday ? DayOfWeek.Monday : DayOfWeek.Sunday));
             content.Children.Add(new TextBlock { Text = name, FontSize = 13, LineHeight = 20, Margin = new(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
             var add = new Button { Style = (Style)FindResource("GalleryItem"), Content = content, ToolTip = "Add to the desktop" };
             AutomationProperties.SetName(add, "Add " + name.ToLowerInvariant());
@@ -110,7 +112,8 @@ public partial class WidgetsPage : UserControl
     {
         var name = WidgetItem.NameOf(item.Kind);
         var row = new DockPanel { Margin = new(0, 6, 0, 6), Tag = item.Id };
-        row.Children.Add(RowButton("Remove", "Remove " + name.ToLowerInvariant(), () => Change(w => w.Remove(item.Id))));
+        row.Children.Add(RowButton("Remove", "Remove " + name.ToLowerInvariant(), () => Remove(item)));
+        if (item.Family == WidgetFamily.Notes) row.Children.Add(RowButton("Edit", "Edit " + name.ToLowerInvariant(), () => EditNote(item.Id)));
         if (item.Family == WidgetFamily.Photos)
         {
             row.Children.Add(RowButton("Folder…", "Choose a folder for the " + name.ToLowerInvariant(), () => ChooseFolder(item)));
@@ -118,6 +121,12 @@ public partial class WidgetsPage : UserControl
         }
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = name, FontSize = 14 });
+        if (item.Family == WidgetFamily.Notes)
+            text.Children.Add(new TextBlock
+            {
+                Style = (Style)FindResource("RowDetail"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = Note.IsEmpty(item) ? "Empty" : item.Title.Length > 0 ? item.Title : Note.Entries(item.Text)[0].Text,
+            });
         if (item.Family == WidgetFamily.Photos)
         {
             var isFolder = item.Source.Length > 0 && !PhotoRotation.IsPhoto(item.Source);
@@ -162,6 +171,73 @@ public partial class WidgetsPage : UserControl
         }
     }
 
+    private void Remove(WidgetItem item)
+    {
+        if (item.Family == WidgetFamily.Notes && !Note.IsEmpty(item) &&
+            MessageBox.Show(Window.GetWindow(this)!, "Delete this note? What you wrote in it can't be brought back.", "Windowly", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Change(w => w.Remove(item.Id));
+    }
+
+    /// <summary>Opens in its own program, just as a double-click on the desktop does.</summary>
+    private static void EditNote(string id) => System.Diagnostics.Process.Start(Environment.ProcessPath!, ["--note", id]);
+
+    private void ShowCalendars(WidgetSettings settings)
+    {
+        CalendarList.Children.Clear();
+        foreach (var calendar in settings.Calendars)
+        {
+            var name = calendar.Name.Length > 0 ? calendar.Name : "Calendar";
+            var row = new DockPanel { Margin = new(0, 0, 0, 12) };
+            var disconnect = new Button { Content = "Disconnect", Style = (Style)FindResource("PlainButton") };
+            AutomationProperties.SetName(disconnect, "Disconnect " + name);
+            disconnect.Click += (_, _) => Change(w => w with { Calendars = w.Calendars.Where(c => c.Secret != calendar.Secret).ToArray() });
+            DockPanel.SetDock(disconnect, Dock.Right);
+            row.Children.Add(disconnect);
+            row.Children.Add(new TextBlock { Text = name, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            CalendarList.Children.Add(row);
+        }
+        CalendarHelp.Visibility = settings.Calendars.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnMonday(object sender, RoutedEventArgs e) => Change(w => w with { WeekStartsOnMonday = MondaySwitch.IsChecked == true });
+
+    private void OnOpenGoogle(object sender, RoutedEventArgs e) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://calendar.google.com/calendar/r/settings") { UseShellExecute = true });
+
+    private void OnLinkKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) OnConnect(sender, e);
+    }
+
+    private async void OnConnect(object sender, RoutedEventArgs e)
+    {
+        var link = CalendarLink.Text.Trim();
+        if (link.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase)) link = "https://" + link["webcal://".Length..];
+        if (link.Length == 0 || !ConnectButton.IsEnabled) return;
+        if (_settings.Calendars.Any(c => Secret.Reveal(c.Secret) == link)) { ShowStatus("That calendar is already connected."); return; }
+        ConnectButton.IsEnabled = false;
+        ShowStatus("Connecting…");
+        try
+        {
+            // Trying it now means a wrong address is noticed here, not later on the desktop.
+            var today = DateTime.Today;
+            var feed = await Task.Run(() => CalendarFeed.Read(System.Text.Encoding.UTF8.GetString(Web.Get(link)), today, today.AddDays(120)));
+            Change(w => w with { Calendars = [.. w.Calendars, new CalendarLink { Name = feed.Name, Secret = Secret.Protect(link) }] });
+            CalendarLink.Text = "";
+            ShowStatus(feed.Events.Count == 0 ? "Connected. There is nothing planned in the next four months." : "Connected. Your next events appear on the desktop in a moment.");
+        }
+        catch (FormatException) { ShowStatus("That address opens a web page, not a calendar. Copy the one called “Secret address in iCal format”; it ends in .ics."); }
+        catch (WebException x) when (x.Status is 404 or 403 or 410) { ShowStatus("Google doesn't recognize that address. Copy the whole “Secret address in iCal format” again."); }
+        catch (WebException x) { ShowStatus("That didn't work. " + x.Message); }
+        finally { ConnectButton.IsEnabled = true; }
+    }
+
+    private void ShowStatus(string text)
+    {
+        CalendarStatus.Text = text;
+        CalendarStatus.Visibility = Visibility.Visible;
+    }
+
     // Items may have moved on the desktop while a dialog was open, so only the source is replaced.
     private void SetSource(string id, string source) =>
         Change(w => w.Items.FirstOrDefault(i => i.Id == id) is { } now ? w.Replace(now with { Source = source }) : w);
@@ -188,6 +264,8 @@ public partial class WidgetsPage : UserControl
         var before = _settings.Items.Count;
         Change(w => w.Add(kind, Grid));
         if (_settings.Items.Count == before) _problem("There is no free space of that size on your desktop. Remove or move a widget first.");
+        else if (WidgetItem.FamilyOf(kind) == WidgetFamily.Notes) EditNote(_settings.Items[^1].Id);
+        else if (WidgetItem.FamilyOf(kind) == WidgetFamily.Calendar && kind != WidgetKind.MonthCalendar && _settings.Calendars.Count == 0) CalendarCard.BringIntoView();
         else if (WidgetItem.FamilyOf(kind) == WidgetFamily.Photos && Placed.Children.Count > 0)
         {
             // The next step is choosing a picture, so show where.

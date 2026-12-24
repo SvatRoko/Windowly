@@ -11,10 +11,12 @@ public enum WidgetKind
     AnalogClock, DigitalClock, FullClock, LargeClock,
     SmallMusic, CoverMusic, MediumMusic,
     SmallPhoto, MediumPhoto, LargePhoto,
+    DayCalendar, MonthCalendar, MediumCalendar, LargeCalendar,
+    SmallNote, MediumNote, LargeNote,
 }
 
 /// <summary>Kinds that show the same thing in different sizes.</summary>
-public enum WidgetFamily { Clock, Music, Photos }
+public enum WidgetFamily { Clock, Music, Photos, Calendar, Notes }
 
 /// <summary>One widget on the desktop. Column and Row are its top-left grid cell.</summary>
 public sealed record WidgetItem
@@ -30,6 +32,12 @@ public sealed record WidgetItem
     /// <summary>Photos only: how long each picture of a folder stays.</summary>
     public int Minutes { get; set; } = 60;
 
+    /// <summary>Notes only. See <see cref="Note"/> for how a checklist is written.</summary>
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+    public bool Checklist { get; set; }
+    public DateTime? Edited { get; set; }
+
     [JsonIgnore]
     public WidgetFamily Family => FamilyOf(Kind);
 
@@ -39,8 +47,8 @@ public sealed record WidgetItem
 
     public static (int Columns, int Rows) SpanOf(WidgetKind kind) => kind switch
     {
-        WidgetKind.LargeClock or WidgetKind.LargePhoto => (2, 2),
-        WidgetKind.FullClock or WidgetKind.MediumMusic or WidgetKind.MediumPhoto => (2, 1),
+        WidgetKind.LargeClock or WidgetKind.LargePhoto or WidgetKind.LargeCalendar or WidgetKind.LargeNote => (2, 2),
+        WidgetKind.FullClock or WidgetKind.MediumMusic or WidgetKind.MediumPhoto or WidgetKind.MediumCalendar or WidgetKind.MediumNote => (2, 1),
         _ => (1, 1),
     };
 
@@ -55,17 +63,33 @@ public sealed record WidgetItem
         WidgetKind.MediumMusic => "Player with controls",
         WidgetKind.SmallPhoto => "Small photo",
         WidgetKind.MediumPhoto => "Wide photo",
-        _ => "Large photo",
+        WidgetKind.LargePhoto => "Large photo",
+        WidgetKind.DayCalendar => "Today",
+        WidgetKind.MonthCalendar => "Month",
+        WidgetKind.MediumCalendar => "Today and month",
+        WidgetKind.LargeCalendar => "Large calendar",
+        WidgetKind.SmallNote => "Small note",
+        WidgetKind.MediumNote => "Wide note",
+        _ => "Large note",
     };
 
     public static WidgetFamily FamilyOf(WidgetKind kind) => kind switch
     {
         <= WidgetKind.LargeClock => WidgetFamily.Clock,
         <= WidgetKind.MediumMusic => WidgetFamily.Music,
-        _ => WidgetFamily.Photos,
+        <= WidgetKind.LargePhoto => WidgetFamily.Photos,
+        <= WidgetKind.LargeCalendar => WidgetFamily.Calendar,
+        _ => WidgetFamily.Notes,
     };
 
     public static IEnumerable<WidgetKind> KindsOf(WidgetFamily family) => Enum.GetValues<WidgetKind>().Where(k => FamilyOf(k) == family);
+}
+
+/// <summary>A linked calendar. Its address works like a password, so it is stored encrypted.</summary>
+public sealed record CalendarLink
+{
+    public string Name { get; set; } = "";
+    public string Secret { get; set; } = "";
 }
 
 public sealed record WidgetSettings
@@ -74,6 +98,8 @@ public sealed record WidgetSettings
 
     public WidgetLook Look { get; set; } = WidgetLook.Color;
     public string CustomColor { get; set; } = DefaultCustomColor;
+    public bool WeekStartsOnMonday { get; set; } = true;
+    public IReadOnlyList<CalendarLink> Calendars { get; set; } = [];
     public IReadOnlyList<WidgetItem> Items { get; set; } = [];
 
     /// <summary>Cleans hand-edited values: unknown kinds go, ids become unique.</summary>
@@ -84,11 +110,12 @@ public sealed record WidgetSettings
         {
             Look = Enum.IsDefined(Look) ? Look : WidgetLook.Color,
             CustomColor = Rgb.TryParse(CustomColor, out var c) ? c.ToString() : DefaultCustomColor,
+            Calendars = (Calendars ?? []).Where(c => c is not null && !string.IsNullOrEmpty(c.Secret)).Select(c => c with { Name = c.Name ?? "" }).ToArray(),
             Items = (Items ?? []).Where(i => i is not null && Enum.IsDefined(i.Kind)).Select(i =>
             {
                 var id = string.IsNullOrWhiteSpace(i.Id) ? NewId() : i.Id;
                 while (!ids.Add(id)) id = NewId();
-                return i with { Id = id, Column = Math.Max(0, i.Column), Row = Math.Max(0, i.Row), Source = i.Source ?? "", Minutes = Math.Clamp(i.Minutes, 1, 7 * 24 * 60) };
+                return i with { Id = id, Column = Math.Max(0, i.Column), Row = Math.Max(0, i.Row), Source = i.Source ?? "", Title = i.Title ?? "", Text = i.Text ?? "", Minutes = Math.Clamp(i.Minutes, 1, 7 * 24 * 60) };
             }).ToArray(),
         };
     }
@@ -104,6 +131,10 @@ public sealed record WidgetSettings
     public WidgetSettings Remove(string id) => this with { Items = Items.Where(i => i.Id != id).ToArray() };
 
     public WidgetSettings Replace(WidgetItem item) => this with { Items = Items.Select(i => i.Id == item.Id ? item : i).ToArray() };
+
+    /// <summary>Changes one widget as it is saved now, leaving anything edited elsewhere alone.</summary>
+    public WidgetSettings Edit(string id, Func<WidgetItem, WidgetItem> change) =>
+        this with { Items = Items.Select(i => i.Id == id ? change(i) : i).ToArray() };
 
     private static string NewId() => Guid.NewGuid().ToString("N")[..8];
 }
@@ -168,7 +199,7 @@ public readonly record struct Paint(Rgb Color, double Opacity = 1);
 
 /// <summary>Every color a widget may use. Widgets pick from here and never define their own.</summary>
 public sealed record WidgetPalette(
-    Paint Top, Paint Bottom, Paint Edge, Paint Ink, Paint Sub, Paint Accent, Paint Dial, Paint Hand, Paint Chip)
+    Paint Top, Paint Bottom, Paint Edge, Paint Ink, Paint Sub, Paint Accent, Paint Dial, Paint Hand, Paint Chip, Paint Line, Paint OnAccent)
 {
     private static readonly Rgb White = new(255, 255, 255), Ink17 = Rgb.Parse("#17171A");
 
@@ -178,9 +209,9 @@ public sealed record WidgetPalette(
         switch (look)
         {
             case WidgetLook.Dark:
-                return new(new(Rgb.Parse("#303034"), .93), new(Rgb.Parse("#151517"), .95), new(White, .09), new(White), new(Rgb.Parse("#ABABB2")), new(Rgb.Parse("#FF8A73")), new(White, .07), new(Rgb.Parse("#FF8A73")), new(Rgb.Parse("#48484C")));
+                return new(new(Rgb.Parse("#303034"), .93), new(Rgb.Parse("#151517"), .95), new(White, .09), new(White), new(Rgb.Parse("#ABABB2")), new(Rgb.Parse("#FF8A73")), new(White, .07), new(Rgb.Parse("#FF8A73")), new(Rgb.Parse("#48484C")), new(Rgb.Parse("#3D3D41")), new(Theme.Background));
             case WidgetLook.Light:
-                return new(new(White, .95), new(Rgb.Parse("#E6E6EB"), .95), new(White, .7), new(Theme.Background), new(Rgb.Parse("#58585F")), new(Rgb.Parse("#B02E18")), new(new(0, 0, 0), .06), new(Rgb.Parse("#D9432A")), new(new(0, 0, 0), .11));
+                return new(new(White, .95), new(Rgb.Parse("#E6E6EB"), .95), new(White, .7), new(Theme.Background), new(Rgb.Parse("#58585F")), new(Rgb.Parse("#B02E18")), new(new(0, 0, 0), .06), new(Rgb.Parse("#D9432A")), new(new(0, 0, 0), .11), new(new(0, 0, 0), .12), new(White));
             case WidgetLook.Custom:
                 var custom = Rgb.TryParse(customColor, out var c) ? c : Rgb.Parse(WidgetSettings.DefaultCustomColor);
                 return OnCustom(custom);
@@ -188,6 +219,8 @@ public sealed record WidgetPalette(
                 return family switch
                 {
                     WidgetFamily.Clock => OnColor(Rgb.Parse("#47439C"), Rgb.Parse("#2D2A6E")),
+                    WidgetFamily.Calendar => OnColor(Rgb.Parse("#A93342"), Rgb.Parse("#7F2033")),
+                    WidgetFamily.Notes => OnColor(Rgb.Parse("#8A6516"), Rgb.Parse("#65470B")),
                     WidgetFamily.Photos => OnColor(Rgb.Parse("#2E5F62"), Rgb.Parse("#1D4144")),
                     _ when album is { } color => OnAlbum(color),
                     _ => OnColor(Rgb.Parse("#8C4526"), Rgb.Parse("#5E2818")),
@@ -196,7 +229,7 @@ public sealed record WidgetPalette(
     }
 
     private static WidgetPalette OnColor(Rgb top, Rgb bottom) =>
-        new(new(top), new(bottom), new(White, .14), new(White), new(White, .8), new(White), new(White, .13), new(Rgb.Parse("#FFC46B")), new(White, .22));
+        new(new(top), new(bottom), new(White, .14), new(White), new(White, .8), new(White), new(White, .13), new(Rgb.Parse("#FFC46B")), new(White, .22), new(White, .2), new(top));
 
     /// <summary>Darkens the album's color until white text reads well on it, keeping its hue.</summary>
     private static WidgetPalette OnAlbum(Rgb color)
@@ -225,7 +258,7 @@ public sealed record WidgetPalette(
         var depth = .8;
         while (depth < 1 && Contrast(ink, Darker(color, depth)) < readable) depth += .02;
         var bottom = Darker(color, Math.Min(1, depth));
-        return new(new(Blend(new(White, .18), color)), new(bottom), new(White, .3), new(ink), Faint(ink, bottom), new(ink), new(White, .3), new(White), new(ink, .14));
+        return new(new(Blend(new(White, .18), color)), new(bottom), new(White, .3), new(ink), Faint(ink, bottom), new(ink), new(White, .3), new(White), new(ink, .14), new(ink, .16), new(bottom));
 
         static Paint Faint(Rgb ink, Rgb ground)
         {

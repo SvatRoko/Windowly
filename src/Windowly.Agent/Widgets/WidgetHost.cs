@@ -15,9 +15,9 @@ namespace Windowly.Agent.Widgets;
 internal static unsafe class WidgetHost
 {
     public const nuint MinuteTimer = 20, CoverTimer = 21, MusicTimer = 22;
-    private const uint MusicMessage = Native.WM_APP + 10, PhotoMessage = Native.WM_APP + 11;
+    private const uint MusicMessage = Native.WM_APP + 10, PhotoMessage = Native.WM_APP + 11, CalendarMessage = Native.WM_APP + 12;
     private const string WindowClass = "Windowly.Widget";
-    private const uint CmdRemove = 1, CmdStudio = 2, CmdNextPhoto = 3, CmdKind = 10;
+    private const uint CmdRemove = 1, CmdStudio = 2, CmdNextPhoto = 3, CmdEdit = 4, CmdChecklist = 5, CmdKind = 10;
 
     private sealed class Widget : IDisposable
     {
@@ -32,6 +32,7 @@ internal static unsafe class WidgetHost
         public Photo? Photo;
         public string WantedPhoto = "";
         public int Skipped;
+        public string Signature = "";
 
         public (float Width, float Height) Size => (WidgetGrid.Length(Item.Span.Columns), WidgetGrid.Length(Item.Span.Rows));
 
@@ -71,6 +72,7 @@ internal static unsafe class WidgetHost
     public static void Apply(WidgetSettings settings)
     {
         if (settings.Look == _settings.Look && settings.CustomColor == _settings.CustomColor &&
+            settings.WeekStartsOnMonday == _settings.WeekStartsOnMonday && settings.Calendars.SequenceEqual(_settings.Calendars) &&
             settings.Items.SequenceEqual(_settings.Items) && Shown.Count > 0) return;
         _settings = settings;
         Rebuild();
@@ -100,6 +102,9 @@ internal static unsafe class WidgetHost
             case MusicMessage:
                 MusicChanged();
                 return true;
+            case CalendarMessage:
+                TextChanged();
+                return true;
             case PhotoMessage:
                 PhotosLoaded();
                 return true;
@@ -112,6 +117,7 @@ internal static unsafe class WidgetHost
             case WM.WM_DISPLAYCHANGE or WM.WM_TIMECHANGE:
             case WM.WM_SETTINGCHANGE when wParam is SPI.SPI_SETWORKAREA or SPI.SPI_SETCLIENTAREAANIMATION or 0:
             case WM.WM_POWERBROADCAST when wParam == PBT.PBT_APMRESUMEAUTOMATIC:
+                if (message == WM.WM_POWERBROADCAST) CalendarSync.Hurry();
                 if (_settings.Items.Count > 0) Native.SetTimer(_agent, MinuteTimer, 300, 0); // several arrive together
                 _rebuildNext = true;
                 return false;
@@ -139,6 +145,8 @@ internal static unsafe class WidgetHost
                     else if (ClockWidget.HasText(widget.Item.Kind) || ClockWidget.HasHands(widget.Item.Kind) && (widget.Covered || !AnimationsOn)) Draw(widget);
                 }
                 _graphics?.Commit();
+                TextChanged();
+                FollowCalendars();
             }
             catch (Exception) { Rebuild(); }
         }
@@ -150,6 +158,37 @@ internal static unsafe class WidgetHost
         if (Shown.Count == 0) { Native.KillTimer(_agent, MinuteTimer); return; }
         var now = DateTime.Now;
         Native.SetTimer(_agent, MinuteTimer, (uint)(60_000 - now.Second * 1000 - now.Millisecond + 15), 0);
+    }
+
+    /// <summary>Redraws calendars and notes whose words are different now, such as after midnight.</summary>
+    private static void TextChanged()
+    {
+        try
+        {
+            var changed = false;
+            foreach (var widget in Shown)
+            {
+                if (Signature(widget.Item) == widget.Signature) continue;
+                Draw(widget);
+                changed = true;
+            }
+            if (changed) _graphics?.Commit();
+        }
+        catch (Exception) { Rebuild(); }
+    }
+
+    private static string Signature(WidgetItem item) => item.Family switch
+    {
+        WidgetFamily.Calendar => CalendarWidget.Signature(item.Kind, DateTime.Now),
+        WidgetFamily.Notes => NoteWidget.Edited(item, DateTime.Now),
+        _ => "",
+    };
+
+    private static void FollowCalendars()
+    {
+        var agent = _agent;
+        var wanted = _settings.Items.Any(i => i.Family == WidgetFamily.Calendar && i.Kind != WidgetKind.MonthCalendar);
+        CalendarSync.Update(wanted ? _settings.Calendars : [], () => Native.PostMessage(agent, CalendarMessage, 0, 0));
     }
 
     private static void MusicChanged()
@@ -326,6 +365,7 @@ internal static unsafe class WidgetHost
     {
         _rebuildNext = false;
         FollowMusic();
+        FollowCalendars();
         if (_settings.Items.Count == 0) { Clear(); return; }
         _graphics ??= new Graphics();
 
@@ -405,6 +445,7 @@ internal static unsafe class WidgetHost
         var item = widget.Item;
         var palette = WidgetPalette.For(_settings.Look, _settings.CustomColor, item.Family, _track?.Color);
         var now = DateTime.Now;
+        widget.Signature = Signature(item);
 
         using ComPtr<IDCompositionVisual2> root = default, body = default;
         Graphics.Check(g.Composition->CreateVisual(root.GetAddressOf()));
@@ -415,6 +456,8 @@ internal static unsafe class WidgetHost
             {
                 case WidgetFamily.Music: MusicWidget.DrawBody(c, item.Kind, width, height, palette, _track, widget.Hover); break;
                 case WidgetFamily.Photos: PhotoWidget.DrawBody(c, item, width, height, palette, widget.Photo, widget.Hover); break;
+                case WidgetFamily.Calendar: CalendarWidget.DrawBody(c, item.Kind, width, height, palette, now, _settings.WeekStartsOnMonday ? DayOfWeek.Monday : DayOfWeek.Sunday, widget.Hover); break;
+                case WidgetFamily.Notes: NoteWidget.DrawBody(c, item, width, height, palette, now, widget.Hover); break;
                 default: ClockWidget.DrawBody(c, item.Kind, width, height, palette, now); break;
             }
         });
@@ -487,6 +530,8 @@ internal static unsafe class WidgetHost
         {
             WidgetFamily.Music => MusicWidget.ButtonAt(widget.Item.Kind, x, y, _track),
             WidgetFamily.Photos => PhotoWidget.ButtonAt(widget.Item, width, height, x, y),
+            WidgetFamily.Calendar => CalendarWidget.ButtonAt(widget.Item.Kind, height, x, y),
+            WidgetFamily.Notes => NoteWidget.ButtonAt(widget.Item, width, height, x, y),
             _ => WidgetButton.None,
         };
     }
@@ -518,21 +563,37 @@ internal static unsafe class WidgetHost
             case WidgetButton.Next: MusicPlayer.Next(); break;
             case WidgetButton.Play when _track is null: Native.ShellExecute(0, "open", "spotify:", null, null, Native.SW_SHOWNORMAL); break;
             case WidgetButton.Play: MusicPlayer.Toggle(); break;
+            case WidgetButton.Choose when widget.Item.Family == WidgetFamily.Notes: EditNote(widget); break;
             case WidgetButton.Choose: _openStudio(); break;
+            case >= NoteWidget.FirstTick:
+                var line = button - NoteWidget.FirstTick;
+                SaveItems(s => s.Edit(widget.Item.Id, n => n with { Text = Note.Toggle(n.Text, line) }));
+                break;
         }
     }
 
-    /// <summary>A double-click opens what the widget shows: the photo, or the music app.</summary>
+    /// <summary>A double-click opens what the widget shows: the photo, music app, calendar or note.</summary>
     private static void Open(HWND window)
     {
         if (Shown.Find(w => w.Window == window) is not { } widget) return;
         if (widget.Item.Family == WidgetFamily.Photos && widget.Photo is { Path.Length: > 0 } photo)
             Native.ShellExecute(0, "open", photo.Path, null, null, Native.SW_SHOWNORMAL);
+        else if (widget.Item.Family == WidgetFamily.Notes) EditNote(widget);
+        else if (widget.Item.Family == WidgetFamily.Calendar) Native.ShellExecute(0, "open", "https://calendar.google.com/", null, null, Native.SW_SHOWNORMAL);
         else if (widget.Item.Family == WidgetFamily.Music)
         {
             var app = _track is null || _track.App.Contains("spotify", StringComparison.OrdinalIgnoreCase) ? "spotify:" : @"shell:AppsFolder\" + _track.App;
             Native.ShellExecute(0, "open", app, null, null, Native.SW_SHOWNORMAL);
         }
+    }
+
+    /// <summary>Notes are written in a small Studio window that opens on top of the widget.</summary>
+    private static void EditNote(Widget widget)
+    {
+        RECT r;
+        GetWindowRect(widget.Window, &r);
+        var studio = Path.Combine(AppContext.BaseDirectory, "Studio", "Windowly.Studio.exe");
+        if (Native.ShellExecute(0, "open", studio, $"--note {widget.Item.Id} {r.left} {r.top}", null, Native.SW_SHOWNORMAL) <= 32) Log.Write($"Could not open {studio}");
     }
 
     private static void Dropped(HWND window)
@@ -546,7 +607,7 @@ internal static unsafe class WidgetHost
         if (grid.FindSpot(widget.Item with { Column = column, Row = row }, Shown.Select(w => w.Item)) is { } spot)
             widget.Item = widget.Item with { Column = spot.Column, Row = spot.Row };
         Place(widget);
-        SaveItems(s => s.Replace(widget.Item));
+        SaveItems(s => s.Edit(widget.Item.Id, i => i with { Column = widget.Item.Column, Row = widget.Item.Row }));
     }
 
     private static void ShowMenu(HWND window, int x, int y)
@@ -558,8 +619,14 @@ internal static unsafe class WidgetHost
         Native.AppendMenu(menu, Native.MF_SEPARATOR, 0, null);
         var folder = widget.Item.Family == WidgetFamily.Photos && Directory.Exists(widget.Item.Source);
         if (folder) Native.AppendMenu(menu, 0, CmdNextPhoto, "Next photo");
-        Native.AppendMenu(menu, 0, CmdStudio, widget.Item.Family == WidgetFamily.Photos ? "Choose photos in Studio" : "Change look in Studio");
-        Native.AppendMenu(menu, 0, CmdRemove, "Remove widget");
+        var note = widget.Item.Family == WidgetFamily.Notes;
+        if (note)
+        {
+            Native.AppendMenu(menu, 0, CmdEdit, "Edit note");
+            Native.AppendMenu(menu, widget.Item.Checklist ? Native.MF_CHECKED : 0, CmdChecklist, "Checklist");
+        }
+        Native.AppendMenu(menu, 0, CmdStudio, widget.Item.Family == WidgetFamily.Photos ? "Choose photos in Studio" : widget.Item.Family == WidgetFamily.Calendar ? "Calendars in Studio" : "Change look in Studio");
+        Native.AppendMenu(menu, 0, CmdRemove, note ? "Delete note" : "Remove widget");
         Native.SetForegroundWindow(_agent); // otherwise the menu won't close when you click elsewhere
         var command = (uint)Native.TrackPopupMenuEx(menu, Native.TPM_RIGHTBUTTON | Native.TPM_NONOTIFY | Native.TPM_RETURNCMD, x, y, _agent, 0);
         Native.DestroyMenu(menu);
@@ -570,13 +637,22 @@ internal static unsafe class WidgetHost
             widget.Skipped++;
             AskForPhoto(widget);
         }
+        else if (command == CmdEdit) EditNote(widget);
+        else if (command == CmdChecklist) SaveItems(s => s.Edit(widget.Item.Id, i => i with { Checklist = !i.Checklist, Text = i.Checklist ? Note.Plain(i.Text) : i.Text }));
+        else if (command == CmdRemove && note && !Note.IsEmpty(widget.Item) && !Confirm("Delete this note? What you wrote in it can't be brought back.")) { }
         else if (command == CmdRemove) SaveItems(s => s.Remove(widget.Item.Id));
         else if (command >= CmdKind && widget.Item with { Kind = (WidgetKind)(command - CmdKind) } is var changed && changed != widget.Item)
         {
             var (work, scale) = Screen();
             if (Grid(work, scale).FindSpot(changed, Shown.Select(w => w.Item)) is { } spot)
-                SaveItems(s => s.Replace(changed with { Column = spot.Column, Row = spot.Row }));
+                SaveItems(s => s.Edit(changed.Id, i => i with { Kind = changed.Kind, Column = spot.Column, Row = spot.Row }));
         }
+    }
+
+    private static bool Confirm(string question)
+    {
+        fixed (char* text = question, title = "Windowly")
+            return MessageBoxW((HWND)_agent, text, title, MB.MB_YESNO | MB.MB_ICONWARNING | MB.MB_DEFBUTTON2) == IDYES;
     }
 
     private static void SaveItems(Func<WidgetSettings, WidgetSettings> change) =>

@@ -13,9 +13,11 @@ internal sealed class WidgetPreview : FrameworkElement
     private readonly double _width, _height;
     private const double Zoom = .5;
 
-    public WidgetPreview(WidgetKind kind, WidgetPalette palette)
+    private readonly DayOfWeek _weekStart;
+
+    public WidgetPreview(WidgetKind kind, WidgetPalette palette, DayOfWeek weekStart)
     {
-        (_kind, _palette) = (kind, palette);
+        (_kind, _palette, _weekStart) = (kind, palette, weekStart);
         var (columns, rows) = WidgetItem.SpanOf(kind);
         (_width, _height) = (WidgetGrid.Length(columns), WidgetGrid.Length(rows));
         Width = _width * Zoom;
@@ -64,6 +66,43 @@ internal sealed class WidgetPreview : FrameworkElement
                 Arrows(dc, 302, 122, 1);
                 break;
             case WidgetKind.SmallPhoto or WidgetKind.MediumPhoto or WidgetKind.LargePhoto: Landscape(dc); break;
+            case WidgetKind.DayCalendar:
+                Text(dc, now.ToString("dddd"), 18, 18, 14, FontWeights.SemiBold, _palette.Accent);
+                Text(dc, now.Day.ToString(), 17, 31, 46, FontWeights.Light, _palette.Ink);
+                Text(dc, "Dinner", 18, 108, 13, FontWeights.SemiBold, _palette.Ink);
+                Text(dc, "All evening", 18, 125.5, 12, FontWeights.Normal, _palette.Sub);
+                break;
+            case WidgetKind.MonthCalendar:
+                Text(dc, now.ToString("MMMM"), 18, 13, 13, FontWeights.SemiBold, _palette.Accent);
+                Month(dc, 12, 31, 136, 120, 11, 18, now);
+                break;
+            case WidgetKind.MediumCalendar:
+                Text(dc, now.ToString("dddd"), 20, 16, 14, FontWeights.SemiBold, _palette.Accent);
+                Text(dc, now.Day.ToString(), 19, 31, 34, FontWeights.Light, _palette.Ink);
+                Entry(dc, "Dinner", "All evening", 20, 113);
+                Month(dc, 177, 13, 150, 134, 11, 19, now);
+                break;
+            case WidgetKind.LargeCalendar:
+                Text(dc, now.ToString("MMMM"), 28, 18, 18, FontWeights.SemiBold, _palette.Accent);
+                Month(dc, 18, 46, 304, 211, 14, 28, now);
+                dc.DrawRectangle(Brush(_palette.Line), null, new Rect(18, 278.5, 304, 1));
+                Entry(dc, "Dinner", "All evening", 28, 291);
+                Entry(dc, "Morning walk", "Tomorrow", 175, 291);
+                break;
+            case WidgetKind.SmallNote:
+                Text(dc, "Today", 18, 18, 14, FontWeights.SemiBold, _palette.Accent);
+                Ticks(dc, 18, 52, 32, 14, "Call Mom", "Buy bread", "Wrap gifts");
+                break;
+            case WidgetKind.MediumNote:
+                Text(dc, "Books to read", 20, 18, 14, FontWeights.SemiBold, _palette.Accent);
+                Text(dc, "The Left Hand of Darkness,", 20, 43, 15, FontWeights.Normal, _palette.Ink);
+                Text(dc, "Piranesi, and the one about lighthouses.", 20, 65, 15, FontWeights.Normal, _palette.Ink);
+                Text(dc, "Edited today", 20, 126, 12, FontWeights.Normal, _palette.Sub);
+                break;
+            case WidgetKind.LargeNote:
+                Text(dc, "Before the trip", 20, 20, 18, FontWeights.SemiBold, _palette.Accent);
+                Ticks(dc, 20, 54, 53, 16, "Book the train", "Pack the camera", "Download playlists", "Water the plants", "Charge the headphones");
+                break;
         }
         dc.Pop();
     }
@@ -117,6 +156,54 @@ internal sealed class WidgetPreview : FrameworkElement
         }
     }
 
+    private void Month(DrawingContext dc, double x, double y, double width, double height, double size, double dot, DateTime now)
+    {
+        var weeks = Agenda.Month(now, _weekStart);
+        double column = width / 7, row = height / (weeks.Count + 1);
+        for (var i = 0; i < 7; i++)
+            Middle(CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedDayNames[((int)_weekStart + i) % 7][..1], x + column * (i + .5), y + row / 2, _palette.Sub);
+        for (var w = 0; w < weeks.Count; w++)
+            for (var i = 0; i < 7; i++)
+            {
+                if (weeks[w][i] is not { } day) continue;
+                var (cx, cy, today) = (x + column * (i + .5), y + row * (w + 1.5), day == now.Date);
+                if (today) dc.DrawEllipse(Brush(_palette.Accent), null, new Point(cx, cy), dot / 2, dot / 2);
+                Middle(day.Day.ToString(), cx, cy, today ? _palette.OnAccent : _palette.Ink);
+            }
+
+        void Middle(string text, double cx, double cy, Paint paint)
+        {
+            var t = Format(text, size, FontWeights.Normal, paint);
+            dc.DrawText(t, new Point(cx - t.Width / 2, cy + .35 * size - t.Baseline));
+        }
+    }
+
+    private void Entry(DrawingContext dc, string title, string when, double x, double y)
+    {
+        dc.DrawRoundedRectangle(Brush(_palette.Accent), null, new Rect(x, y + 1.5, 4, 28), 2, 2);
+        Text(dc, title, x + 13, y - 1, 13, FontWeights.SemiBold, _palette.Ink);
+        Text(dc, when, x + 13, y + 15, 12, FontWeights.Normal, _palette.Sub);
+    }
+
+    private void Ticks(DrawingContext dc, double x, double y, double row, double size, params string[] things)
+    {
+        for (var i = 0; i < things.Length; i++)
+        {
+            var middle = y + row * (i + .5);
+            if (i > 0) dc.DrawEllipse(null, new Pen(Brush(_palette.Ink), 1.5), new Point(x + 9, middle), 8, 8);
+            else
+            {
+                dc.DrawEllipse(Brush(_palette.Ink), null, new Point(x + 9, middle), 8.75, 8.75);
+                var pen = new Pen(Brush(_palette.Top with { Opacity = 1 }), 1.8);
+                dc.DrawLine(pen, new Point(x + 5.4, middle + .3), new Point(x + 7.8, middle + 2.7));
+                dc.DrawLine(pen, new Point(x + 7.8, middle + 2.7), new Point(x + 12.6, middle - 2.3));
+            }
+            var text = Format(things[i], size, FontWeights.Normal, i == 0 ? _palette.Sub : _palette.Ink);
+            if (i == 0) text.SetTextDecorations(TextDecorations.Strikethrough);
+            dc.DrawText(text, new Point(x + 28, middle - text.Height / 2 - .8));
+        }
+    }
+
     private static Color Hex(string text) => (Color)ColorConverter.ConvertFromString(text);
 
     private void Face(DrawingContext dc, double cx, double cy, double size, DateTime now)
@@ -139,9 +226,11 @@ internal sealed class WidgetPreview : FrameworkElement
     }
 
     private void Text(DrawingContext dc, string text, double x, double y, double size, FontWeight weight, Paint paint) =>
-        dc.DrawText(new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal),
-            size, Brush(paint), VisualTreeHelper.GetDpi(this).PixelsPerDip), new Point(x, y));
+        dc.DrawText(Format(text, size, weight, paint), new Point(x, y));
+
+    private FormattedText Format(string text, double size, FontWeight weight, Paint paint) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+        new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal),
+        size, Brush(paint), VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private static Color Color(Paint p) => System.Windows.Media.Color.FromArgb((byte)Math.Round(p.Opacity * 255), p.Color.R, p.Color.G, p.Color.B);
     private static SolidColorBrush Brush(Paint p) => new(Color(p));

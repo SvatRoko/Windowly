@@ -231,7 +231,7 @@ internal sealed unsafe class Graphics : IDisposable
         }
 
         /// <summary>Draws one line of text with its line box starting at y. Text wider than maxWidth ends in "…".</summary>
-        public void Text(string text, float x, float y, float size, int weight, Paint paint, float lineHeight = 0, float spacing = 0, float maxWidth = 0)
+        public void Text(string text, float x, float y, float size, int weight, Paint paint, float lineHeight = 0, float spacing = 0, float maxWidth = 0, bool strike = false)
         {
             using var layout = Layout(text, size, weight, lineHeight == 0 ? size * LineHeight : lineHeight, spacing);
             if (maxWidth > 0)
@@ -242,6 +242,7 @@ internal sealed unsafe class Graphics : IDisposable
                 Check(layout.Get()->SetTrimming(&trimming, dots.Get()));
                 Check(layout.Get()->SetMaxWidth(maxWidth));
             }
+            if (strike) Check(layout.Get()->SetStrikethrough(true, new DWRITE_TEXT_RANGE { length = (uint)text.Length }));
             using var brush = Brush(paint);
             _c->DrawTextLayout(Point(x, y), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
@@ -260,6 +261,72 @@ internal sealed unsafe class Graphics : IDisposable
             float top = -over.top, bottom = metrics.height + over.bottom;
             using var brush = Brush(paint);
             _c->DrawTextLayout(Point(x - (left + right) / 2, y - (top + bottom) / 2), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+
+        /// <summary>
+        /// Centers a digit or capital on a point. The height comes from the font rather than the
+        /// shape, so a row of numbers shares one baseline.
+        /// </summary>
+        public void TextMiddle(string text, float x, float y, float size, int weight, Paint paint)
+        {
+            const float digitHeight = .7f;
+            using var layout = Layout(text, size, weight, size * LineHeight, 0);
+            DWRITE_TEXT_METRICS metrics;
+            Check(layout.Get()->GetMetrics(&metrics));
+            Check(layout.Get()->SetMaxWidth(metrics.widthIncludingTrailingWhitespace));
+            DWRITE_OVERHANG_METRICS over;
+            Check(layout.Get()->GetOverhangMetrics(&over));
+            var middle = (metrics.widthIncludingTrailingWhitespace + over.right - over.left) / 2;
+            using var brush = Brush(paint);
+            _c->DrawTextLayout(Point(x - middle, y + digitHeight * size / 2 - Ascent * size), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+
+        /// <summary>Draws wrapped text. What doesn't fit in the lines given is cut with "…".</summary>
+        public void Paragraph(string text, float x, float y, float size, int weight, Paint paint, float lineHeight, float width, int maxLines)
+        {
+            const int most = 64;
+            text = text.Length > 4000 ? text[..4000] : text;
+            var lines = stackalloc DWRITE_LINE_METRICS[most];
+            while (text.Length > 0 && maxLines > 0)
+            {
+                using var layout = Layout(text, size, weight, lineHeight, 0);
+                Check(layout.Get()->SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_EMERGENCY_BREAK));
+                Check(layout.Get()->SetMaxWidth(width));
+                uint count;
+                layout.Get()->GetLineMetrics(lines, most, &count); // fails when there are more, but still counts them
+                if (count > most)
+                {
+                    text = text[..(text.Length / 2)];
+                    continue;
+                }
+                if (count <= maxLines)
+                {
+                    using var brush = Brush(paint);
+                    _c->DrawTextLayout(Point(x, y), layout.Get(), (ID2D1Brush*)brush.Get(), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    return;
+                }
+                // Keep the lines that fit, then give up a little at a time until the dots fit as well.
+                uint keep = 0;
+                for (var i = 0; i < maxLines; i++) keep += lines[i].length;
+                var shorter = text[..Math.Min((int)keep, text.Length)].TrimEnd('…', '.', ',', ' ', '\n', '\r');
+                if (shorter.Length + 1 >= text.Length) shorter = shorter[..Math.Max(0, text.Length - 2)].TrimEnd(); // always make progress
+                text = shorter + "…";
+                if (shorter.Length == 0) return;
+            }
+        }
+
+        public void Ring(float x, float y, float radius, float width, Paint paint)
+        {
+            using var brush = Brush(paint);
+            var ellipse = new D2D1_ELLIPSE { point = Point(x, y), radiusX = radius, radiusY = radius };
+            _c->DrawEllipse(&ellipse, (ID2D1Brush*)brush.Get(), width, null);
+        }
+
+        /// <summary>A line through several points with round ends and corners.</summary>
+        public void Stroke(ReadOnlySpan<(float X, float Y)> points, float width, Paint paint)
+        {
+            for (var i = 1; i < points.Length; i++) Line(points[i - 1].X, points[i - 1].Y, points[i].X, points[i].Y, width, paint);
+            foreach (var (x, y) in points) Circle(x, y, width / 2, paint);
         }
 
         private ComPtr<IDWriteTextLayout> Layout(string text, float size, int weight, float lineHeight, float spacing)

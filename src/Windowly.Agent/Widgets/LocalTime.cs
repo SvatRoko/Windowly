@@ -6,6 +6,19 @@ namespace Windowly.Agent.Widgets;
 internal static unsafe partial class LocalTime
 {
     public static string Time(DateTime now) => Format(now, true, 0x02 | 0x04 /* no seconds, no AM/PM */, null).Trim();
+    /// <summary>With AM or PM where that is customary, because an event can be at either.</summary>
+    public static string EventTime(DateTime t) => Format(t, true, 0x02 /* no seconds */, null).Trim();
+
+    /// <summary>The first letter of a weekday in the PC's language.</summary>
+    public static string WeekdayLetter(DayOfWeek day)
+    {
+        const uint shortNames = 0x31; // LOCALE_SABBREVDAYNAME1, a Monday
+        const int max = 80;
+        var buffer = stackalloc char[max];
+        var length = GetLocaleInfoEx(null, shortNames + ((uint)day + 6) % 7, buffer, max);
+        return length > 1 ? char.ToUpperInvariant(buffer[0]).ToString() : day.ToString()[..1];
+    }
+
     public static string Weekday(DateTime now) => Format(now, false, 0, "dddd");
     public static string Date(DateTime now) => Format(now, false, 0, MonthDayPattern());
 

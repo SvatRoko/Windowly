@@ -9,6 +9,8 @@ public static class AppPaths
     public static string AgentMutex => @"Local\Windowly.Agent" + (IsIsolated ? ".Test" : "");
     public static string StudioMutex => @"Local\Windowly.Studio" + (IsIsolated ? ".Test" : "");
 
+    public static string SettingsMutex => @"Local\Windowly.Settings" + (IsIsolated ? ".Test" : "");
+
     public static bool IsIsolated => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DataDirVariable));
 
     public static string DataDir =>

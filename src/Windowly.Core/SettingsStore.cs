@@ -16,7 +16,7 @@ public sealed class SettingsStore(string path)
         settings = new Settings();
         try
         {
-            var json = File.ReadAllBytes(path);
+            var json = Read();
             ReadOnlySpan<byte> span = json;
             if (span.StartsWith("\uFEFF"u8)) span = span[3..]; // Notepad can add a byte order mark
             var loaded = JsonSerializer.Deserialize(span, SettingsJson.Default.Settings);
@@ -35,6 +35,24 @@ public sealed class SettingsStore(string path)
         }
     }
 
+    /// <summary>Another program, such as a backup or virus scan, may hold the file for a moment.</summary>
+    private byte[] Read() => Patiently(() =>
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        return bytes;
+    });
+
+    private static T Patiently<T>(Func<T> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return action(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not (FileNotFoundException or DirectoryNotFoundException) && attempt < 8) { Thread.Sleep(30); }
+        }
+    }
+
     public void Save(Settings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -45,15 +63,30 @@ public sealed class SettingsStore(string path)
 
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(settings.Normalized(), SettingsWriter.Json.Settings));
-        File.Move(temp, path, overwrite: true);
+        Patiently(() => { File.Move(temp, path, overwrite: true); return 0; });
     }
 
     /// <summary>Applies a change on top of what is on disk now, so the agent and Studio don't undo each other.</summary>
     public Settings Update(Func<Settings, Settings> change)
     {
-        TryLoad(out var current);
-        var updated = change(current).Normalized();
-        Save(updated);
-        return updated;
+        using var turn = new Mutex(false, AppPaths.SettingsMutex);
+        var mine = false;
+        try
+        {
+            try { mine = turn.WaitOne(3000); }
+            catch (AbandonedMutexException) { mine = true; } // the other program closed while saving
+            if (!TryLoad(out var current) && !IsBroken()) throw new IOException("The settings file is in use by another program.");
+            var updated = change(current).Normalized();
+            Save(updated);
+            return updated;
+        }
+        finally { if (mine) turn.ReleaseMutex(); }
+    }
+
+    /// <summary>True when the file can be read but makes no sense. Only then may it be replaced.</summary>
+    private bool IsBroken()
+    {
+        try { Read(); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }
