@@ -114,9 +114,29 @@ public class DockTests
     });
 
     [Fact]
+    public void A_changed_shortcut_leads_to_the_original_icon()
+    {
+        var place = new StartPlace("s", "o", "i");
+        StartApp[] changed = [new("Figma", @"s\Figma.lnk", "1", place, true, "", @"C:\old\Figma.exe"), new("Figma", @"s\b\Figma.lnk", "2", place, true, "", @"C:\new\Figma.exe")];
+        Assert.Equal(@"C:\new\Figma.exe", StartIcons.SourceOf(new() { Id = "figma", Name = "Figma", Path = @"C:\new\Figma.exe" }, changed));
+        Assert.Equal(DockApp.AppsFolder + "x", StartIcons.SourceOf(new() { Id = "x", Name = "Other" }, changed));
+    }
+
+    [Theory]
+    [InlineData(10), InlineData(13), InlineData(25)]
+    public void A_full_dock_leaves_room_for_the_status_bar(int apps)
+    {
+        var icons = new bool[apps];
+        const double side = 356;
+        var scale = DockLayout.Fit(icons, 1920, 1.25, side);
+        var dock = new DockLayout(DockSizes.At(scale), icons, null);
+        Assert.True(dock.Right + side * scale <= 962, $"{dock.Right + side * scale}");
+    }
+
+    [Fact]
     public void The_start_button_is_centered()
     {
-        var icon = IconStyle.StartButton(WidgetLook.Dark, "");
+        var icon = IconStyle.StartButton(WidgetLook.Color, "");
         for (var x = 0; x < 128; x++)
             Assert.Equal(icon[x, 90][0], icon[255 - x, 90][0], 1f);
         Assert.True(icon[96, 96][0] > 250 && icon[128, 128][0] < 60);

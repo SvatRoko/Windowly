@@ -36,6 +36,8 @@ public partial class DockPage : UserControl
         if (!IsVisible) return;
         _loading = true;
         DockSwitch.IsChecked = settings.Dock.Enabled;
+        StatusSwitch.IsChecked = settings.Dock.StatusBar;
+        StatusSwitch.IsEnabled = settings.Dock.Enabled;
         TaskbarSwitch.IsChecked = TaskbarHides;
         _loading = false;
         ShowApps();
@@ -103,10 +105,11 @@ public partial class DockPage : UserControl
         if (waiting.Count == 0) return;
         _ = Task.Run(() => Shell.Run(() =>
         {
+            var changed = StartIcons.Changed();
             foreach (var (app, image, key) in waiting)
             {
                 if (round != Volatile.Read(ref _round)) return; // something changed; a newer run is on its way
-                var picture = Made.GetOrAdd(key, _ => StartIcons.Make(app.Name, app.Source(), settings) is { } icon ? AppTiles.ToImage(icon) : new BitmapImage());
+                var picture = Made.GetOrAdd(key, _ => StartIcons.Make(app.Name, StartIcons.SourceOf(app, changed), settings) is { } icon ? AppTiles.ToImage(icon) : new BitmapImage());
                 Dispatcher.Invoke(() => image.Source = picture);
             }
         })).ContinueWith(t => Log.Write($"Dock page: {t.Exception!.InnerException}"), TaskContinuationOptions.OnlyOnFaulted);
@@ -127,6 +130,13 @@ public partial class DockPage : UserControl
             catch (Exception problem) { Log.Write($"Dock page: {problem}"); }
         }
         _change(s => s with { Dock = s.Dock with { Enabled = on, Apps = s.Dock.Apps.Count == 0 ? first : s.Dock.Apps } });
+    }
+
+    private void OnStatus(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var on = StatusSwitch.IsChecked == true;
+        _change(s => s with { Dock = s.Dock with { StatusBar = on } });
     }
 
     // ---- The Windows taskbar ----

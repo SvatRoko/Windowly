@@ -177,7 +177,7 @@ internal static unsafe class Agent
         data.hIcon = _icon;
         "Windowly".AsSpan().CopyTo(new Span<char>(data.szTip, 128));
 
-        if (!ShellNotifyIcon(NIM_ADD, data))
+        if (!ShellNotifyIcon(NIM_ADD, data) && !ShellNotifyIcon(NIM_MODIFY, data)) // the second is for when it is still there
         {
             SetTimer(_window, TrayRetryTimer, 2000, 0); // right after sign-in the taskbar may not be ready
             return;
@@ -236,6 +236,8 @@ internal static unsafe class Agent
             if (msg == _taskbarCreated && msg != 0)
             {
                 AddTrayIcon();
+                if (Taskbar.IsAsking) return 0; // only Windowly itself, and the desktop is still there
+                DockHost.TaskbarCreated();
                 WidgetHost.Rebuild(); // the old desktop took its widgets with it
             }
         }

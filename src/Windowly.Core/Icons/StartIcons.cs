@@ -87,6 +87,17 @@ public static class StartIcons
         ApplyShared(settings, shared, Path.Combine(Path.GetDirectoryName(own.Icons)!, "shared.txt"));
     }
 
+    /// <summary>Every shortcut that shows an icon by Windowly now.</summary>
+    public static IReadOnlyList<StartApp> Changed() => [.. Apps(StartPlace.Own).Concat(Apps(StartPlace.Shared)).Where(a => a.Changed)];
+
+    /// <summary>
+    /// Something with an app's own icon. Windows' list of apps takes its icons from the shortcuts in
+    /// Start, so for a changed shortcut the original has to be found.
+    /// </summary>
+    public static string SourceOf(DockApp app, IReadOnlyList<StartApp> changed) => changed
+        .Where(c => c.Name.Equals(app.Name, StringComparison.OrdinalIgnoreCase))
+        .MaxBy(c => app.Path.Length > 0 && c.Target.Equals(app.Path, StringComparison.OrdinalIgnoreCase))?.Source ?? app.Source();
+
     /// <summary>The icon an app gets, or null when its own icon can't be read.</summary>
     public static IconPixels? Make(StartApp app, Settings settings) => Make(app.Name, app.Source, settings);
 

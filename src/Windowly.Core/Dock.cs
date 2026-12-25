@@ -33,6 +33,9 @@ public sealed record DockSettings
 {
     public bool Enabled { get; set; }
 
+    /// <summary>Whether the time, battery and so on are shown in the corner. Only while the Windows taskbar hides.</summary>
+    public bool StatusBar { get; set; } = true;
+
     /// <summary>The apps that stay in the dock, in order.</summary>
     public IReadOnlyList<DockApp> Apps { get; set; } = [];
 
@@ -144,9 +147,18 @@ public sealed class DockLayout
     }
 
     /// <summary>The scale at which a full dock still fits on the screen.</summary>
-    public static double Fit(IReadOnlyList<bool> lineBefore, double screen, double scale)
+    /// <param name="side">What must stay free on either side, in units.</param>
+    public static double Fit(IReadOnlyList<bool> lineBefore, double screen, double scale, double side = 50)
     {
-        var dock = new DockLayout(DockSizes.At(scale), lineBefore, null);
-        return scale * Math.Clamp((screen - 100 * scale) / Math.Max(1, dock.Right - dock.Left), .3, 1);
+        var smallest = .3 * scale;
+        var fits = Math.Clamp(screen / (Width(scale) / scale + 2 * side), smallest, scale);
+        while (fits > smallest && Width(fits) + 2 * side * fits > screen) fits -= .01 * scale; // whole pixels can add up
+        return fits;
+
+        double Width(double at)
+        {
+            var dock = new DockLayout(DockSizes.At(at), lineBefore, null);
+            return dock.Right - dock.Left;
+        }
     }
 }

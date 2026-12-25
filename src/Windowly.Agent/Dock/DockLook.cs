@@ -7,6 +7,9 @@ namespace Windowly.Agent.Dock;
 internal sealed record DockLook(Paint Fill, Paint Edge, Paint Mark, Paint Line)
 {
     private static readonly Rgb White = new(255, 255, 255), Ink = new(28, 28, 30); // first, because the next line uses them
+    /// <summary>Whether it is dark on light.</summary>
+    public bool IsBright => Mark.Color == Ink;
+
     public static readonly Paint Attention = new(Rgb.Parse("#FF8A73")), PopFill = new(new(38, 38, 42), .96), PopEdge = new(White, .1), PopInk = new(White);
 
     /// <param name="glass">Whether the blurred wallpaper shows through. Without it the dock is nearly solid.</param>

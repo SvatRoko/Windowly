@@ -45,6 +45,20 @@ internal static unsafe class DockWindows
         return AppWindow.IsAppWindow(front) && AppWindow.IsFullScreen(front) && !IsZoomed((HWND)front) && AppWindow.TryGetScreen(front, out var on, out _) && on == screen;
     }
 
+    public static string ClassOf(nint window)
+    {
+        const int max = 256;
+        var name = stackalloc char[max];
+        return new(name, 0, GetClassNameW((HWND)window, name, max));
+    }
+
+    public static bool IsShown(nint window)
+    {
+        uint cloaked = 0;
+        DwmGetWindowAttribute((HWND)window, (uint)DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(uint));
+        return IsWindowVisible((HWND)window) && cloaked == 0;
+    }
+
     public static void Show(nint window)
     {
         if (IsIconic((HWND)window)) ShowWindowAsync((HWND)window, SW.SW_RESTORE);

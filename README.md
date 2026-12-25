@@ -23,8 +23,17 @@ Shortcuts shared by all users need an administrator's permission once; their ori
 
 Dock: turn it on in Studio under Dock; it starts with the apps pinned to the taskbar. It slides away when a
 window needs the space and comes back when the mouse goes to the bottom of the screen. Drag icons to reorder
-them, right-click for more, middle-click for a new window. With the Windows taskbar hidden, the bottom
-corners of the screen still bring it up.
+them, right-click for more, middle-click for a new window. With the Windows taskbar hidden, a bottom
+corner of the screen still brings it up, unless the status bar is on.
+
+Status bar: language, Wi-Fi, sound, battery, time and new notifications beside the dock, while the Windows
+taskbar is hidden. The arrow lists the apps in the background, other clicks open Windows'
+own panels; scroll over the sound symbol to change the volume.
+The dot for new notifications uses a number that Windows doesn't document, so an update could end it.
+
+With the status bar on, the Windows taskbar is never seen. It keeps running, invisible, and an unseen window
+with its name hears which apps are in the background and passes everything on to it. Quitting Windowly
+brings it back; after a crash, starting Windowly again and quitting it does the same.
 
 Settings are in `%AppData%\Windowly\settings.json`; edits apply as soon as you save.
 Set `WINDOWLY_DATA_DIR` to try things with a separate settings folder, without touching sign-in startup.
@@ -44,6 +53,7 @@ Agent idle, 15 seconds, Release build.
   Icons are made by a separate run that closes when done: about 115 took 15 to 20 seconds and up to 68 MB
 - Stage 6, dock with 13 icons and four widgets: 19 MB private memory, 60 MB working set, 0 ms CPU in 8 seconds.
   Memory only needed for drawing is given back after 3 quiet seconds; before that it was 36 and 68 MB
+- Status bar, with the dock and four widgets: 20 MB private memory, 63 MB working set, 0 to 16 ms CPU in 8 seconds
 
 Moving clock hands are drawn by Windows' compositor (dwm.exe), not by the agent. Three visible analog
 clocks added about 11% of one CPU core and 2.5% GPU there. Clocks fully behind other windows pause and

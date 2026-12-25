@@ -27,6 +27,9 @@ internal static unsafe partial class LocalTime
     public static string Weekday(DateTime now) => Format(now, false, 0, "dddd");
     public static string Date(DateTime now) => Format(now, false, 0, MonthDayPattern());
 
+    /// <summary>Weekday, day and month, all short.</summary>
+    public static string ShortDate(DateTime t) => Format(t, false, 0, "ddd " + MonthDayPattern().Replace("MMMM", "MMM"));
+
     public static string Month(DateTime t, bool withYear) => Format(t, false, 0, withYear ? "MMMM yyyy" : "MMMM");
 
     /// <summary>The month-and-day order of the user's region, such as "MMMM d" or "d MMMM".</summary>

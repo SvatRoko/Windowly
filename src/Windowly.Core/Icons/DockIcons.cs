@@ -24,7 +24,7 @@ public static class DockIcons
 
     /// <summary>Changes whenever the icons would come out differently.</summary>
     public static string Stamp(Settings s) =>
-        Hash($"{IconStyle.Version}|{s.Widgets.Look}|{(s.Widgets.Look == WidgetLook.Custom ? s.Widgets.CustomColor : "")}|{string.Join("|", s.Icons.Choices.Select(c => c.App + ">" + c.Picture))}")[..8];
+        Hash($"{IconStyle.Version}|logo2|{s.Widgets.Look}|{(s.Widgets.Look == WidgetLook.Custom ? s.Widgets.CustomColor : "")}|{string.Join("|", s.Icons.Choices.Select(c => c.App + ">" + c.Picture))}")[..8];
 
     public static string FileFor(DockApp app, string stamp) => Path.Combine(Folder, $"{Hash(app.Key())}-{stamp}.icon");
 
@@ -47,6 +47,7 @@ public static class DockIcons
         Directory.CreateDirectory(Folder);
         var stamp = Stamp(settings);
         IReadOnlyList<DockApp>? known = null;
+        IReadOnlyList<StartApp>? changed = null;
         foreach (var app in apps)
         {
             var found = app;
@@ -59,7 +60,7 @@ public static class DockIcons
             else
             {
                 found = Identify(app, known ??= Shell.StartApps());
-                icon = StartIcons.Make(found.Name, found.Source(), settings) ?? (found.Path.Length > 0 ? StartIcons.Make(found.Name, found.Path, settings) : null)
+                icon = StartIcons.Make(found.Name, StartIcons.SourceOf(found, changed ??= StartIcons.Changed()), settings) ?? (found.Path.Length > 0 ? StartIcons.Make(found.Name, found.Path, settings) : null)
                     ?? IconStyle.Make(IconStyle.Unknown(), settings.Widgets.Look, settings.Widgets.CustomColor);
             }
             Write(FileFor(app, stamp), found, Square(icon));

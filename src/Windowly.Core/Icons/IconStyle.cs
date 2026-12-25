@@ -60,7 +60,7 @@ public static class IconStyle
         }
     }
 
-    /// <summary>The dock's Start button: four panes in the same look as the icons.</summary>
+    /// <summary>The dock's Start button: the Windows logo in the same look as the icons.</summary>
     public static IconPixels StartButton(WidgetLook look, string customColor)
     {
         var custom = Color.Hex(Rgb.TryParse(customColor, out var c) ? c.ToString() : WidgetSettings.DefaultCustomColor);
@@ -72,7 +72,20 @@ public static class IconStyle
             WidgetLook.Custom => (custom, custom * (lightCustom ? .86f : .67f), lightCustom ? Ink : White, .16f),
             _ => (Color.Hex("#3E8EF0"), Color.Hex("#1F5FC4"), White, .22f),
         };
-        return Tile(Shade(top, bottom), Shapes(ink, (68, 68, 57, 11), (131, 68, 57, 11), (68, 131, 57, 11), (131, 131, 57, 11)), edge);
+        const int left = 64, pane = 60, step = 68, corner = 4; // close together and nearly square, as in Windows 11
+        var logo = Shapes(ink, (left, left, pane, corner), (left + step, left, pane, corner), (left, left + step, pane, corner), (left + step, left + step, pane, corner));
+        if (look is WidgetLook.Dark or WidgetLook.Light) // where apps keep their own colors, so does Windows
+        {
+            Color light = Color.Hex(look == WidgetLook.Dark ? "#7BE3FF" : "#35C1F5"), deep = Color.Hex(look == WidgetLook.Dark ? "#1583E0" : "#0062C4");
+            for (var y = 0; y < Size; y++)
+                for (var x = 0; x < Size; x++)
+                {
+                    var t = Math.Clamp((x + y - 2f * left) / (2 * (pane + step)), 0, 1);
+                    var p = logo[x, y];
+                    (p[0], p[1], p[2]) = (light.R + (deep.R - light.R) * t, light.G + (deep.G - light.G) * t, light.B + (deep.B - light.B) * t);
+                }
+        }
+        return Tile(Shade(top, bottom), logo, edge);
     }
 
     /// <summary>For apps without any icon: a plain window.</summary>

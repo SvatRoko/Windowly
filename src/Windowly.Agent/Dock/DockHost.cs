@@ -16,9 +16,9 @@ namespace Windowly.Agent.Dock;
 /// </summary>
 internal static unsafe class DockHost
 {
-    private const nuint RefreshTimer = 30, SettleTimer = 31, HideTimer = 32, RevealTimer = 33, RebuildTimer = 34, PreviewTimer = 35;
+    private const nuint RefreshTimer = 30, SettleTimer = 31, HideTimer = 32, RevealTimer = 33, RebuildTimer = 34, PreviewTimer = 35, TaskbarTimer = 38;
     private const uint IconsMessage = Native.WM_APP + 20;
-    private const uint Flash = 0x8006;
+    private const uint Flash = 0x8006, LanguageChanged = 8;
     private const string ShowClass = "Windowly.Dock", InputClass = "Windowly.DockInput";
     private const uint CmdNew = 1, CmdKeep = 2, CmdIcon = 3, CmdClose = 4;
 
@@ -62,7 +62,7 @@ internal static unsafe class DockHost
     private static HWINEVENTHOOK _windowsHook, _moveHook;
     private static uint _movePid;
 
-    private static ContainerVisual _all = null!, _icons = null!;
+    private static ContainerVisual _root = null!, _all = null!, _icons = null!;
     private static SpriteVisual _panel = null!, _label = null!;
     private static CompositionRoundedRectangleGeometry? _glass;
     private static readonly List<SpriteVisual> Lines = [];
@@ -100,10 +100,22 @@ internal static unsafe class DockHost
         Apply(settings);
     }
 
-    public static void Stop() => Clear();
+    public static void Stop()
+    {
+        Clear();
+        Taskbar.Replace(false);
+    }
+
+    /// <summary>Explorer started again. Its new taskbar has to go too, and apps may have found that one first.</summary>
+    public static void TaskbarCreated()
+    {
+        if (!Taskbar.IsReplaced || Taskbar.IsAsking) return;
+        Taskbar.Keep();
+        Taskbar.Ask();
+    }
 
     /// <summary>True while the mouse is on the dock, when nothing else should take time.</summary>
-    public static bool IsInUse => _inside || _menuOpen || DockPreview.IsOpen;
+    public static bool IsInUse => _inside || StatusBar.IsInside || _menuOpen || DockPreview.IsOpen || AppsList.IsOpen;
 
     public static void Apply(Settings settings)
     {
@@ -112,11 +124,12 @@ internal static unsafe class DockHost
         if (!settings.Dock.Enabled)
         {
             if (_stage is not null) Clear();
+            Taskbar.Replace(false);
             return;
         }
         var stamp = DockIcons.Stamp(settings);
-        if (_stage is not null && stamp == _stamp && settings.Dock.Apps.SequenceEqual(old.Dock.Apps)) return;
-        if (_stage is null || stamp != _stamp) Rebuild();
+        if (_stage is not null && stamp == _stamp && settings.Dock.Apps.SequenceEqual(old.Dock.Apps) && settings.Dock.StatusBar == old.Dock.StatusBar) return;
+        if (_stage is null || stamp != _stamp || settings.Dock.StatusBar != old.Dock.StatusBar) Rebuild();
         else Try(Refresh);
     }
 
@@ -131,6 +144,7 @@ internal static unsafe class DockHost
             Widgets.Graphics.Forget();
             Clear();
         }
+        Taskbar.Replace(StatusBar.IsOn); // only what the status bar offers instead makes it unnecessary
     }
 
     private static void Try(Action work)
@@ -150,10 +164,12 @@ internal static unsafe class DockHost
         {
             var what = (uint)wParam & 0xFFFF;
             if (what == Flash && lParam != (nint)GetForegroundWindow()) Calling.Add(lParam);
+            if (what == LanguageChanged) StatusBar.Update();
             if (what is WindowNative.HSHELL_WINDOWCREATED or WindowNative.HSHELL_WINDOWDESTROYED or WindowNative.HSHELL_WINDOWACTIVATED or WindowNative.HSHELL_RUDEAPPACTIVATED or Flash)
                 Native.SetTimer(_agent, RefreshTimer, 60, 0);
             return false; // the window rules listen too
         }
+        if (StatusBar.Handle(message, wParam)) return true;
         switch (message)
         {
             case IconsMessage: Try(IconsReady); return true;
@@ -173,6 +189,10 @@ internal static unsafe class DockHost
                     case HideTimer: Once(HideTimer, Settle); return true;
                     case RevealTimer: Once(RevealTimer, Reveal); return true;
                     case PreviewTimer: Once(PreviewTimer, Preview); return true;
+                    case TaskbarTimer:
+                        Native.KillTimer(_agent, TaskbarTimer);
+                        Taskbar.Keep();
+                        return true;
                     case RebuildTimer:
                         Native.KillTimer(_agent, RebuildTimer);
                         Rebuild();
@@ -194,7 +214,9 @@ internal static unsafe class DockHost
     private static void Clear()
     {
         for (var timer = RefreshTimer; timer <= PreviewTimer; timer++) Native.KillTimer(_agent, timer);
+        Native.KillTimer(_agent, TaskbarTimer);
         DockPreview.Close();
+        StatusBar.Clear();
         if (_windowsHook != HWINEVENTHOOK.NULL) UnhookWinEvent(_windowsHook);
         if (_moveHook != HWINEVENTHOOK.NULL) UnhookWinEvent(_moveHook);
         (_windowsHook, _moveHook, _movePid) = (default, default, 0);
@@ -235,7 +257,9 @@ internal static unsafe class DockHost
         _fade = _stage.Glide(120, "Opacity");
         _morph = _stage.Glide(220, "Offset", "Size", "Opacity");
 
-        _target = _stage.Attach(_window, _all);
+        _root = c.CreateContainerVisual();
+        _root.Children.InsertAtTop(_all);
+        _target = _stage.Attach(_window, _root);
         Dress();
         _label = c.CreateSpriteVisual();
         _label.Opacity = 0;
@@ -245,12 +269,17 @@ internal static unsafe class DockHost
         _all.Offset = new(0, Hidden, 0);
         _all.ImplicitAnimations = _stage.Glide(200, "Offset");
 
+        // While the real taskbar is always there, a second clock would only be in the way.
+        if (_settings.Dock.StatusBar && _bottom == _screen.Bottom) BuildStatus();
+
         Refresh();
         ShowWindow(_window, SW.SW_SHOWNOACTIVATE);
         ShowWindow(_input, SW.SW_SHOWNOACTIVATE);
         _windowsHook = SetWinEventHook(EVENT.EVENT_SYSTEM_FOREGROUND, EVENT.EVENT_SYSTEM_MINIMIZEEND, HMODULE.NULL, &OnWindowEvent, 0, 0, 2 /* not this program */);
         Settle();
     }
+
+    private static void BuildStatus() => StatusBar.Build(_stage!, _root, _look, _scale, _screen, _bottom, _top, _around, _agent);
 
     private static float Hidden => _sizes.Height + 12 * _scale + _around;
 
@@ -280,7 +309,7 @@ internal static unsafe class DockHost
             _all.Children.InsertAtBottom(back);
         }
         _panel = c.CreateSpriteVisual();
-        _panel.Brush = Stretchy(DockLook.Panel(_look.Fill, _look.Edge, radius, _around, 7 * _scale, .3f), DockLook.Corner(radius, _around));
+        _panel.Brush = Stretchy(_stage, DockLook.Panel(_look.Fill, _look.Edge, radius, _around, 7 * _scale, .3f), DockLook.Corner(radius, _around));
         _all.Children.InsertAtTop(_panel);
         _mark = MarkBrush(_look.Mark);
         _attention = MarkBrush(DockLook.Attention);
@@ -297,10 +326,10 @@ internal static unsafe class DockHost
     }
 
     /// <summary>A picture whose corners keep their size however large it gets.</summary>
-    internal static CompositionBrush Stretchy(Picture picture, int corner)
+    internal static CompositionBrush Stretchy(Stage stage, Picture picture, int corner)
     {
-        var brush = _stage!.Compositor.CreateNineGridBrush();
-        brush.Source = _stage.Draw(picture.Width, picture.Height, 1, k => k.Image(picture, 0, 0, picture.Width, picture.Height, 0));
+        var brush = stage.Compositor.CreateNineGridBrush();
+        brush.Source = stage.Draw(picture.Width, picture.Height, 1, k => k.Image(picture, 0, 0, picture.Width, picture.Height, 0));
         brush.SetInsets(corner);
         return brush;
     }
@@ -361,6 +390,7 @@ internal static unsafe class DockHost
         Fit();
         foreach (var item in Items) DrawMarks(item);
         Reflow();
+        if (StatusBar.IsOn) StatusBar.Update(); // every window can have its own language
         Native.SetTimer(_agent, SettleTimer, 60, 0);
 
         static Item? Find(DockApp app) => Items.Find(i => i.App.Key() == app.Key());
@@ -454,12 +484,13 @@ internal static unsafe class DockHost
     {
         uint dpi = 96, same = 96;
         GetDpiForMonitor(MonitorFromPoint(default, MONITOR.MONITOR_DEFAULTTOPRIMARY), MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, &dpi, &same);
-        var scale = (float)DockLayout.Fit(LinesBefore(), _screen.Width, dpi / 96.0);
+        var scale = (float)DockLayout.Fit(LinesBefore(), _screen.Width, dpi / 96.0, StatusBar.IsOn ? StatusBar.Room + 12 + 29 : 50); // 29: grown icons
         if (Math.Abs(scale - _scale) < .01f) return;
         SetScale(scale);
         SetWindowPos(_window, HWND.HWND_TOPMOST, _screen.Left, _top, _screen.Width, _bottom - _top, SWP.SWP_NOACTIVATE);
         foreach (var part in _all.Children.Where(v => v != _icons && v != _label).ToArray()) _all.Children.Remove(part);
         Dress();
+        if (StatusBar.IsOn) BuildStatus();
         _all.Children.Remove(_icons);
         _all.Children.Remove(_label);
         _all.Children.InsertAtTop(_icons);
@@ -623,7 +654,7 @@ internal static unsafe class DockHost
             if (item.Label is null || item.LabelText != text)
             {
                 item.LabelText = text;
-                (item.Label, item.LabelSize) = MakeLabel(text.Length > 60 ? text[..59] + "…" : text);
+                (item.Label, item.LabelSize) = MakeLabel(_stage!, _scale, text.Length > 60 ? text[..59] + "…" : text);
             }
             if (_label.Brush != item.Label)
             {
@@ -636,15 +667,15 @@ internal static unsafe class DockHost
         if (show != _labelShown) _label.Opacity = (_labelShown = show) ? 1 : 0;
     }
 
-    private static (CompositionBrush, Vector2) MakeLabel(string text)
+    internal static (CompositionBrush, Vector2) MakeLabel(Stage stage, float scale, string text)
     {
         const float size = 13, padX = 12, padY = 6;
-        var (tw, th) = _stage!.Measure(text, size, 400);
-        float w = MathF.Ceiling((tw + 2 * padX) * _scale), h = MathF.Ceiling((th + 2 * padY) * _scale);
-        return (_stage.Draw((int)w, (int)h, _scale, c =>
+        var (tw, th) = stage.Measure(text, size, 400);
+        float w = MathF.Ceiling((tw + 2 * padX) * scale), h = MathF.Ceiling((th + 2 * padY) * scale);
+        return (stage.Draw((int)w, (int)h, scale, c =>
         {
-            c.Bar(0, 0, w / _scale, h / _scale, 10, DockLook.PopFill);
-            c.Edge(w / _scale, h / _scale, 10, DockLook.PopEdge);
+            c.Bar(0, 0, w / scale, h / scale, 10, DockLook.PopFill);
+            c.Edge(w / scale, h / scale, 10, DockLook.PopEdge);
             c.Text(text, padX, padY, size, 400, DockLook.PopInk);
         }), new(w, h));
     }
@@ -671,13 +702,18 @@ internal static unsafe class DockHost
 
     private static bool _blocked;
 
+    /// <summary>Called when the mouse goes to or leaves the status bar.</summary>
+    public static void SettleNow() => Try(Settle);
+    public static void SettleSoon() => Native.SetTimer(_agent, HideTimer, 350, 0);
+
     /// <summary>Shows the dock on the desktop, and hides it while a window needs the space.</summary>
     private static void Settle()
     {
         FollowFront();
+        Taskbar.Keep();
         _blocked = DockWindows.IsFullScreen(_screen);
         var area = new PixelRect((int)(_middle + _rest.Left), _bottom - _sizes.Height - (int)(12 * _scale), (int)(_middle + _rest.Right), _bottom);
-        var show = !_blocked && (_inside || _menuOpen || _dragging || DockPreview.IsOpen || !DockWindows.AnyIn(area));
+        var show = !_blocked && (_inside || StatusBar.IsInside || _menuOpen || _dragging || DockPreview.IsOpen || !DockWindows.AnyIn(area));
         if (show != _shown)
         {
             _shown = show;
@@ -685,22 +721,18 @@ internal static unsafe class DockHost
             if (!show && _mouse is not null) { _mouse = null; _over = -1; Wake(); }
         }
         PlaceInput();
-        StayAboveTaskbar();
+        if (!_blocked) StayAboveTaskbar(_input, (int)_middle);
+        StatusBar.Settle(_blocked, _inside || _menuOpen || _dragging);
     }
 
-    /// <summary>The hidden taskbar also waits at the screen's edge. In the middle, the dock answers.</summary>
-    private static void StayAboveTaskbar()
+    /// <summary>The hidden taskbar also waits at the screen's edge. Where the dock is, the dock answers.</summary>
+    internal static void StayAboveTaskbar(HWND input, int x)
     {
-        if (_blocked) return;
-        var edge = WindowFromPoint(new POINT { x = (int)_middle, y = _bottom - 1 });
-        if (edge == _input) return;
-        fixed (char* tray = "Shell_TrayWnd")
-        {
-            var taskbar = FindWindowW(tray, null);
-            RECT r;
-            if (edge == taskbar && GetWindowRect(taskbar, &r) && r.top < _bottom - 10 * _scale) return; // it is open; let it be
-        }
-        SetWindowPos(_input, HWND.HWND_TOPMOST, 0, 0, 0, 0, SWP.SWP_NOACTIVATE | SWP.SWP_NOMOVE | SWP.SWP_NOSIZE);
+        var edge = WindowFromPoint(new POINT { x = x, y = _bottom - 1 });
+        if (edge == input) return;
+        RECT r;
+        if (!Taskbar.IsReplaced && edge == Taskbar.Real && GetWindowRect(edge, &r) && r.top < _bottom - 10 * _scale) return; // it is open; let it be
+        SetWindowPos(input, HWND.HWND_TOPMOST, 0, 0, 0, 0, SWP.SWP_NOACTIVATE | SWP.SWP_NOMOVE | SWP.SWP_NOSIZE);
     }
 
     /// <summary>Listens to movements of the window in front only, since that is the one people move.</summary>
@@ -726,6 +758,7 @@ internal static unsafe class DockHost
             _settleAt = Environment.TickCount64 + 150;
         }
         else if (e != EVENT.EVENT_SYSTEM_FOREGROUND && e < EVENT.EVENT_SYSTEM_MOVESIZESTART) return; // menus and sounds
+        if (e == EVENT.EVENT_SYSTEM_FOREGROUND) Native.SetTimer(_agent, TaskbarTimer, 500, 0); // the taskbar comes forward a moment after Start does
         Native.SetTimer(_agent, e == EVENT.EVENT_SYSTEM_FOREGROUND ? RefreshTimer : SettleTimer, e == EVENT.EVENT_SYSTEM_FOREGROUND ? 60u : 160u, 0);
     }
 
@@ -905,13 +938,25 @@ internal static unsafe class DockHost
         item.Icon?.StartAnimation("Opacity", pulse);
     }
 
-    private static void PressStart()
+    private static void PressStart() => Press(VK.VK_LWIN);
+
+    /// <summary>Presses keys together, as on the keyboard.</summary>
+    internal static void Press(params ReadOnlySpan<int> pressed)
     {
-        var keys = stackalloc INPUT[2];
-        keys[0].type = keys[1].type = INPUT.INPUT_KEYBOARD;
-        keys[0].Anonymous.ki.wVk = keys[1].Anonymous.ki.wVk = VK.VK_LWIN;
-        keys[1].Anonymous.ki.dwFlags = 2 /* let go */;
-        SendInput(2, keys, sizeof(INPUT));
+        if (AppPaths.IsIsolated)
+        {
+            Log.Write($"Would press {string.Join('+', pressed.ToArray().Select(k => k.ToString("X")))}"); // tests must not type into other programs
+            return;
+        }
+        var count = pressed.Length;
+        var keys = stackalloc INPUT[2 * count];
+        for (var i = 0; i < count; i++)
+        {
+            keys[i].type = keys[2 * count - 1 - i].type = INPUT.INPUT_KEYBOARD;
+            keys[i].Anonymous.ki.wVk = keys[2 * count - 1 - i].Anonymous.ki.wVk = (ushort)pressed[i];
+            keys[2 * count - 1 - i].Anonymous.ki.dwFlags = 2; // let go, in the opposite order
+        }
+        SendInput((uint)(2 * count), keys, sizeof(INPUT));
     }
 
     private static void ShowMenu()

@@ -14,10 +14,18 @@
                 </DockPanel>
                 <Border Style="{StaticResource RowLine}" />
                 <DockPanel Style="{StaticResource Row}">
+                    <CheckBox x:Name="StatusSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Show the status bar" Checked="OnStatus" Unchecked="OnStatus" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource RowTitle}" Text="Show the status bar" />
+                        <TextBlock Style="{StaticResource RowDetail}" Text="Time, battery, sound, Wi-Fi and language beside the dock, while the Windows taskbar is hidden." />
+                    </StackPanel>
+                </DockPanel>
+                <Border Style="{StaticResource RowLine}" />
+                <DockPanel Style="{StaticResource Row}">
                     <CheckBox x:Name="TaskbarSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" AutomationProperties.Name="Hide the Windows taskbar" Checked="OnTaskbar" Unchecked="OnTaskbar" />
                     <StackPanel Margin="0,0,16,0">
                         <TextBlock Style="{StaticResource RowTitle}" Text="Hide the Windows taskbar" />
-                        <TextBlock Style="{StaticResource RowDetail}" Text="Move the mouse to the bottom left or right corner to see it, for the clock, sound and Wi-Fi." />
+                        <TextBlock Style="{StaticResource RowDetail}" Text="With the status bar on, it never shows. Otherwise, move the mouse to a bottom corner to see it." />
                     </StackPanel>
                 </DockPanel>
             </StackPanel>
